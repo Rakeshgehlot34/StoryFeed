@@ -5,6 +5,7 @@ A standalone local web application to test video splitting, 9:16 Shorts conversi
 ## Features
 - **Zero Python Dependencies:** Uses standard Python library (`http.server`, `urllib`, `subprocess`). No `pip install` required.
 - **Fast Local Transcoding:** Runs local FFmpeg with multi-threaded `libx264` ultrafast preset and AAC audio.
+- **Per-Part Custom Overlay Messages:** Configure automatic part numbers (`Part {n}/{total}`), add a quick final-clip message (e.g., `The End`), or customize/hide the text overlay on any individual split in Plan Review with multi-line safe-zone PNG rendering.
 - **100% Matching Logic:** Uses the exact same filter graphs and split rules as the ShortsSplitter Flutter application.
 - **Instant In-Browser Playback:** Built-in phone mockup with HTML5 video player and HTTP range streaming.
 - **Defect-Free Guarantee:** Explicitly maps `-map 0:v` and `-map 0:a?` to guarantee no black screens or dropped video streams.

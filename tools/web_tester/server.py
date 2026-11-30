@@ -285,67 +285,135 @@ def get_bold_font(font_size=52):
         return ImageFont.load_default()
 
 
+def _wrap_overlay_lines(draw, text, font, max_text_width):
+    """Wraps all text onto lines fitting max_text_width without dropping words."""
+    lines = []
+    for raw_para in str(text).splitlines() or [""]:
+        words = raw_para.split(" ")
+        current = ""
+        for word in words:
+            candidate = word if not current else f"{current} {word}"
+            bbox = draw.textbbox((0, 0), candidate, font=font)
+            if (bbox[2] - bbox[0]) <= max_text_width or not current:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+    return lines or [str(text)]
+
+
+def resolve_overlay_text_tokens(template, clip_idx, total_parts, base_name="video"):
+    """Substitutes {n}, {total}, and {name} tokens in an overlay template/custom message."""
+    if not template or not str(template).strip():
+        return None
+    return (
+        str(template)
+        .strip()
+        .replace("{n}", str(clip_idx))
+        .replace("{total}", str(total_parts))
+        .replace("{name}", str(base_name or "video"))
+    )
+
+
 def create_text_overlay_png(text, width=1080, height=1920, position="top_center", font_size=52, out_path=None):
     """
     Renders overlay text into a transparent PNG file.
-    Matches ShortsSplitter's OverlayRenderer (universal Unicode & zero-font-dependency support).
-    Dynamically scales the pill badge to snugly fit bold, highly legible text without wasted space.
+    Matches ShortsSplitter's OverlayRenderer (multi-line wrapping, safe zones, and 1080p/4K scaling).
     """
     try:
         from PIL import Image, ImageDraw
         if out_path is None:
-            out_path = str(OUTPUTS_DIR / f"overlay_{int(time.time() * 1000)}.png")
+            out_path = str(OUTPUTS_DIR / f".tmp_overlay_{int(time.time() * 1000)}.png")
         img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        # Scale font size gracefully based on canvas width (52px for 1080p)
-        effective_font_size = max(38, int(width * (font_size / 1080.0)))
-        font = get_bold_font(effective_font_size)
+        scale_factor = max(0.5, width / 1080.0)
+        pad_x = max(20, int(34 * scale_factor))
+        pad_y = max(10, int(16 * scale_factor))
+        margin_edge = max(24, int(48 * scale_factor))
+        max_text_width = max(120, int(width * 0.80))
 
-        bbox = draw.textbbox((0, 0), text, font=font)
+        # Start at user's selected font size (scaled to canvas), shrinking cleanly if needed so no words clip
+        min_font_size = max(18, int(22 * scale_factor))
+        effective_font_size = max(28, int(font_size * scale_factor))
+        font = get_bold_font(effective_font_size)
+        lines = _wrap_overlay_lines(draw, text, font, max_text_width)
+        joined = "\n".join(lines)
+        line_spacing = max(6, int(10 * scale_factor))
+
+        while effective_font_size > min_font_size:
+            bbox_chk = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
+            if (bbox_chk[2] - bbox_chk[0]) <= max_text_width and len(lines) <= 3:
+                break
+            effective_font_size = max(min_font_size, effective_font_size - 4)
+            font = get_bold_font(effective_font_size)
+            lines = _wrap_overlay_lines(draw, text, font, max_text_width)
+            joined = "\n".join(lines)
+
+        bbox = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
         text_w = bbox[2] - bbox[0]
         text_h = bbox[3] - bbox[1]
 
-        # Snug pill padding matching mobile design tokens
-        pad_x = 36
-        pad_y = 16
         badge_w = text_w + (pad_x * 2)
         badge_h = text_h + (pad_y * 2)
 
-        # Calculate coordinates based on safe zone presets
-        if position == "bottom_center":
-            x0 = (width - badge_w) // 2
+        # Resolve Y coordinate based on safe zone presets
+        if position in ("bottom_center", "bottom_left", "bottom_right"):
             y0 = int(height * 0.78)
-        elif position == "top_left":
-            x0 = 48
-            y0 = int(height * 0.14)
-        elif position == "top_right":
-            x0 = width - badge_w - 48
-            y0 = int(height * 0.14)
-        else:  # top_center (default YouTube Shorts safe zone)
-            x0 = (width - badge_w) // 2
+        elif position == "center":
+            y0 = (height - badge_h) // 2
+        else:  # top_center, top_left, top_right
             y0 = int(height * 0.14)
 
+        # Resolve X coordinate based on horizontal alignment presets
+        if position in ("top_left", "bottom_left"):
+            x0 = margin_edge
+        elif position in ("top_right", "bottom_right"):
+            x0 = width - badge_w - margin_edge
+        else:
+            x0 = (width - badge_w) // 2
+
+        # Clamp inside canvas bounds with safe edge margin
+        x0 = max(16, min(x0, width - badge_w - 16))
+        y0 = max(16, min(y0, height - badge_h - 16))
         x1 = x0 + badge_w
         y1 = y0 + badge_h
 
-        # Semi-transparent dark pill background (65% black) with stadium rounded ends
+        pill_radius = min(badge_h // 2, max(24, int(36 * scale_factor))) if len(lines) > 1 else (badge_h // 2)
+        border_w = max(2, int(2 * scale_factor))
+
+        # Semi-transparent dark pill background (~82% opacity) with stadium/card rounded corners
         draw.rounded_rectangle(
             [x0, y0, x1, y1],
-            radius=badge_h // 2,
+            radius=pill_radius,
             fill=(15, 17, 26, 210),
-            outline=(255, 255, 255, 50),
-            width=2
+            outline=(255, 255, 255, 55),
+            width=border_w
         )
 
-        # Precise text alignment inside the pill
+        # Precise multi-line alignment inside the pill
         text_x = x0 + pad_x - bbox[0]
         text_y = y0 + pad_y - bbox[1]
+        shadow_offset = max(2, int(2 * scale_factor))
 
-        # Subtle shadow for extra pop over bright video frames
-        draw.text((text_x + 2, text_y + 2), text, font=font, fill=(0, 0, 0, 200))
-        # Crisp white foreground text
-        draw.text((text_x, text_y), text, font=font, fill=(255, 255, 255, 255))
+        draw.multiline_text(
+            (text_x + shadow_offset, text_y + shadow_offset),
+            joined,
+            font=font,
+            fill=(0, 0, 0, 200),
+            spacing=line_spacing,
+            align="center",
+        )
+        draw.multiline_text(
+            (text_x, text_y),
+            joined,
+            font=font,
+            fill=(255, 255, 255, 255),
+            spacing=line_spacing,
+            align="center",
+        )
 
         img.save(out_path, "PNG")
         return out_path
@@ -368,6 +436,9 @@ def build_ffmpeg_command(
     font_size=52,
     clip_idx=1,
     total_clips=1,
+    total_parts=None,
+    base_name=None,
+    overlay_png_path=None,
     audio_track_idx=0,
     resolution="1080p"
 ):
@@ -448,10 +519,22 @@ def build_ffmpeg_command(
 
     overlay_png = None
     if overlay_text:
-        text = overlay_text.replace("{n}", str(clip_idx)).replace("{total}", str(total_clips))
-        overlay_png = create_text_overlay_png(text, target_w, target_h, position=overlay_position, font_size=font_size)
-        if overlay_png:
-            cmd.extend(["-i", overlay_png])
+        resolved_total = total_parts if total_parts is not None else total_clips
+        resolved_name = base_name or Path(input_path).stem
+        text = resolve_overlay_text_tokens(
+            overlay_text, clip_idx, resolved_total, resolved_name
+        )
+        if text:
+            overlay_png = create_text_overlay_png(
+                text,
+                target_w,
+                target_h,
+                position=overlay_position,
+                font_size=font_size,
+                out_path=overlay_png_path,
+            )
+            if overlay_png:
+                cmd.extend(["-i", overlay_png])
 
     cmd.extend(["-t", f"{duration:.3f}"])
 
@@ -775,14 +858,15 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         start = float(seg.get("start", 0.0))
         duration = float(seg.get("duration", 0.0))
         total_clips = int(data.get("total_clips", 1))
+        total_parts = int(data.get("total_parts") or total_clips)
         overlay_text = data.get("overlay_text")
-        if overlay_text and overlay_text.strip() == "":
+        if overlay_text is not None and str(overlay_text).strip() == "":
             overlay_text = None
 
         custom_base = data.get("custom_base_name") or Path(file_path).stem
         base_name = re.sub(r'[^a-zA-Z0-9_-]', '_', custom_base)
         timestamp = int(time.time())
-        pad_width = max(3, len(str(total_clips)))
+        pad_width = max(3, len(str(max(total_clips, total_parts))))
 
         # Subfolder per video project: Movies/StoryFeed/[foldername]/[all_split_video]
         folder_name = data.get("folder_name") or base_name
@@ -800,6 +884,14 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             audio_track_idx = source_meta.get("default_audio_idx", 0) if source_meta else 0
 
         resolution = data.get("resolution", "1080p")
+        resolved_overlay_text = resolve_overlay_text_tokens(
+            overlay_text, idx, total_parts, base_name
+        ) if overlay_text else None
+        temp_overlay_png = (
+            str(OUTPUTS_DIR / f".tmp_overlay_{idx}_{int(time.time() * 1000)}.png")
+            if resolved_overlay_text
+            else None
+        )
 
         cmd = build_ffmpeg_command(
             input_path=file_path,
@@ -815,6 +907,9 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             font_size=font_size,
             clip_idx=idx,
             total_clips=total_clips,
+            total_parts=total_parts,
+            base_name=base_name,
+            overlay_png_path=temp_overlay_png,
             audio_track_idx=audio_track_idx,
             resolution=resolution
         )
@@ -841,6 +936,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "error": f"FFmpeg processing failed on clip {idx}: {stderr[:300]}"
             }, status=500)
             return
+        finally:
+            if temp_overlay_png and os.path.exists(temp_overlay_png):
+                try:
+                    os.remove(temp_overlay_png)
+                except Exception:
+                    pass
 
         proc_time = round(time.time() - t0, 2)
 
@@ -870,6 +971,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             "has_video": clip_meta["has_video"],
             "has_audio": clip_meta["has_audio"],
             "video_codec": clip_meta["video_codec"],
+            "overlay_text": resolved_overlay_text,
             "url": f"/api/video/{clip_name}",
             "download_url": f"/api/download/{clip_name}",
             "processing_time": f"{proc_time}s"
@@ -892,8 +994,9 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         split_dur = float(data.get("split_duration", 0))
         merge_remainder = bool(data.get("merge_remainder", True))
         overlay_text = data.get("overlay_text")
-        if overlay_text and overlay_text.strip() == "":
+        if overlay_text is not None and str(overlay_text).strip() == "":
             overlay_text = None
+        per_part_messages = data.get("per_part_messages") or {}
 
         source_meta = probe_video(file_path)
         if not source_meta:
@@ -926,15 +1029,26 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             clip_name = f"{base_name}_part_{idx:0{pad_width}d}_{timestamp}.mp4"
             out_clip_path = str(target_dir / clip_name)
 
+            part_msg = per_part_messages.get(str(idx))
+            effective_part_overlay = part_msg if (part_msg is not None and str(part_msg).strip() != "") else overlay_text
+            temp_overlay_png = (
+                str(OUTPUTS_DIR / f".tmp_overlay_{idx}_{int(time.time() * 1000)}.png")
+                if effective_part_overlay
+                else None
+            )
+
             cmd = build_ffmpeg_command(
                 input_path=file_path,
                 output_path=out_clip_path,
                 start=seg["start"],
                 duration=seg["duration"],
                 mode=mode,
-                overlay_text=overlay_text,
+                overlay_text=effective_part_overlay,
                 clip_idx=idx,
                 total_clips=total_clips,
+                total_parts=total_clips,
+                base_name=base_name,
+                overlay_png_path=temp_overlay_png,
                 audio_track_idx=audio_track_idx
             )
 
@@ -948,6 +1062,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "error": f"FFmpeg processing failed on clip {idx}: {err.stderr[:300]}"
                 }, status=500)
                 return
+            finally:
+                if temp_overlay_png and os.path.exists(temp_overlay_png):
+                    try:
+                        os.remove(temp_overlay_png)
+                    except Exception:
+                        pass
 
             proc_time = round(time.time() - t0, 2)
 

@@ -639,11 +639,11 @@
       background: var(--md-sys-color-surface);
       border: 1px solid var(--md-sys-color-outline-variant);
       border-radius: 12px;
-      padding: 12px;
+      padding: 10px 12px;
       margin-bottom: 8px;
       display: flex;
-      align-items: center;
-      gap: 12px;
+      flex-direction: column;
+      gap: 8px;
     }
 
     .part-tile.selected {
@@ -651,11 +651,19 @@
       background: rgba(255, 84, 73, 0.04);
     }
 
+    .part-top-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
     .part-checkbox {
       width: 18px;
       height: 18px;
       cursor: pointer;
       accent-color: var(--md-sys-color-primary);
+      flex-shrink: 0;
     }
 
     .part-num-circle {
@@ -669,32 +677,120 @@
       justify-content: center;
       font-size: 12px;
       font-weight: 700;
+      flex-shrink: 0;
     }
 
     .part-details-col {
       flex: 1;
+      min-width: 0;
+    }
+
+    .part-time-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
 
     .part-time-range {
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       font-family: 'JetBrains Mono', monospace;
       color: var(--md-sys-color-on-surface);
+    }
+
+    .part-last-tag {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(250, 204, 21, 0.16);
+      color: #FDE047;
+      border: 1px solid rgba(250, 204, 21, 0.35);
     }
 
     .part-filename {
       font-size: 11px;
       color: var(--md-sys-color-on-surface-variant);
       margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .part-tag-badge {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 700;
-      padding: 3px 8px;
+      padding: 3px 7px;
       border-radius: 6px;
       background: rgba(74, 222, 128, 0.15);
       color: #4ADE80;
+      flex-shrink: 0;
+    }
+
+    .part-edit-msg-btn {
+      background: var(--md-sys-color-surface-container-highest);
+      border: 1px solid var(--md-sys-color-outline-variant);
+      color: var(--md-sys-color-on-surface);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.15s;
+    }
+
+    .part-edit-msg-btn:hover {
+      border-color: var(--md-sys-color-primary);
+      color: var(--md-sys-color-primary);
+    }
+
+    .part-msg-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--md-sys-color-surface-container-highest);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      color: var(--md-sys-color-on-surface-variant);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .part-msg-bar:hover {
+      border-color: var(--md-sys-color-primary);
+    }
+
+    .part-msg-bar.is-custom {
+      background: rgba(255, 84, 73, 0.12);
+      border-color: rgba(255, 84, 73, 0.45);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .part-msg-bar.is-hidden {
+      opacity: 0.65;
+      font-style: italic;
+    }
+
+    .part-msg-preview-text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .part-msg-action-hint {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--md-sys-color-primary);
+      flex-shrink: 0;
     }
 
     /* Circular Progress Ring in Step 5 (Processing) */
@@ -1305,11 +1401,11 @@
             </div>
           </div>
 
-          <!-- 5. Part Number Overlay Card -->
+          <!-- 5. Part Number Overlay & Custom Messages Card -->
           <div class="m3-card">
             <div class="m3-card-header">
               <svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
-              <span>5. Part Numbering Label</span>
+              <span>5. Part Labels &amp; Custom Messages</span>
             </div>
             <div class="m3-segmented-row" id="overlayModeSegmented">
               <div class="m3-segment-item selected" data-mode="auto">Auto</div>
@@ -1320,18 +1416,41 @@
               Auto: Adds Part badge only if video splits into 2+ parts.
             </div>
 
-            <!-- Overlay Safe Position & Template -->
+            <!-- Overlay Safe Position, Template & Last-Part Message -->
             <div id="overlayOptionsBlock" style="margin-top: 12px;">
+              <div id="autoTemplateBlock" style="margin-bottom: 10px;">
+                <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Default Part Template:</div>
+                <input type="text" id="overlayTemplateInput" value="Part {n}/{total}" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 12px; border-radius: 8px; font-size: 12px;">
+                <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant); margin-top: 3px;">Tokens: {n}, {total}, {name}</div>
+              </div>
+
+              <!-- Optional End / Last Split Custom Message -->
+              <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
+                <div style="font-size: 11px; font-weight: 700; color: var(--md-sys-color-on-surface); margin-bottom: 4px;">Last Split Message (Optional):</div>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                  <input type="text" id="lastPartMessageInput" placeholder="e.g. The End (shown on final clip)" style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
+                  <button type="button" id="clearLastPartMsgBtn" title="Clear end message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+                </div>
+                <div class="choice-chips-wrap" id="lastPartQuickChips" style="margin-top: 6px;">
+                  <div class="m3-choice-chip" data-msg="The End">The End</div>
+                  <div class="m3-choice-chip" data-msg="Part {n}/{total} • The End">Part {n}/{total} • The End</div>
+                  <div class="m3-choice-chip" data-msg="To Be Continued...">To Be Continued...</div>
+                </div>
+                <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant); margin-top: 5px;">
+                  💡 Set messages for <b>any specific clip</b> (first, middle, or last) in the next step (Review Split Plan).
+                </div>
+              </div>
+
               <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 6px;">Safe Zone Position:</div>
               <div class="choice-chips-wrap" id="overlayPositionChips">
                 <div class="m3-choice-chip selected" data-pos="top_center">Top Center (Safe Zone)</div>
+                <div class="m3-choice-chip" data-pos="center">Center</div>
                 <div class="m3-choice-chip" data-pos="bottom_center">Bottom Center</div>
                 <div class="m3-choice-chip" data-pos="top_left">Top Left</div>
                 <div class="m3-choice-chip" data-pos="top_right">Top Right</div>
+                <div class="m3-choice-chip" data-pos="bottom_left">Bottom Left</div>
+                <div class="m3-choice-chip" data-pos="bottom_right">Bottom Right</div>
               </div>
-
-              <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-top: 10px; margin-bottom: 4px;">Overlay Template:</div>
-              <input type="text" id="overlayTemplateInput" value="Part {n}/{total}" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 12px; border-radius: 8px; font-size: 12px;">
 
               <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-top: 10px; margin-bottom: 6px;">Badge Text Size:</div>
               <div class="choice-chips-wrap" id="overlayFontSizeChips">
@@ -1342,9 +1461,9 @@
 
               <!-- Live Badge Preview -->
               <div style="margin-top: 10px; background: rgba(0, 0, 0, 0.3); border: 1px dashed var(--md-sys-color-outline-variant); border-radius: 10px; padding: 12px; text-align: center;">
-                <div style="font-size: 10px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">LIVE OVERLAY BADGE PREVIEW:</div>
-                <div style="display: inline-flex; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 20px; padding: 8px 24px;">
-                  <span id="badgePreviewText" style="color: white; font-weight: 700; font-size: 15px; letter-spacing: 0.5px; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">Part 1 of 20</span>
+                <div style="font-size: 10px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;" id="badgePreviewLabel">LIVE OVERLAY BADGE PREVIEW:</div>
+                <div style="display: inline-flex; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 20px; padding: 8px 24px; max-width: 100%;">
+                  <span id="badgePreviewText" style="color: white; font-weight: 700; font-size: 15px; letter-spacing: 0.5px; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">Part 1/20</span>
                 </div>
               </div>
             </div>
@@ -1395,9 +1514,15 @@
 
           <!-- Planned Parts List Container -->
           <div class="m3-card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
               <div class="m3-card-header" style="margin-bottom: 0;">Planned Video Parts</div>
-              <button type="button" id="toggleSelectAllBtn" style="background: none; border: none; color: var(--md-sys-color-primary); font-size: 11px; font-weight: 700; cursor: pointer;">Deselect All</button>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <button type="button" id="editLastPartMsgBtn" style="background: rgba(255, 84, 73, 0.14); border: 1px solid rgba(255, 84, 73, 0.35); color: var(--md-sys-color-primary); font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">✏️ End Clip Msg</button>
+                <button type="button" id="toggleSelectAllBtn" style="background: none; border: none; color: var(--md-sys-color-primary); font-size: 11px; font-weight: 700; cursor: pointer;">Deselect All</button>
+              </div>
+            </div>
+            <div style="font-size: 10.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 10px;">
+              Tap any clip's message bar below to customize text (e.g. "The End" on the final part) or hide its label.
             </div>
             <div id="planPartsItemsWrapper">
               <!-- Dynamically populated part items -->
@@ -1506,6 +1631,7 @@
             <div>Duration: <b id="resSpecDur" style="color: white;">10.0s</b></div>
             <div>Video Stream: <b style="color: #4ADE80;">H.264 Active</b></div>
             <div>Audio Stream: <b style="color: #4ADE80;">AAC Stereo</b></div>
+            <div style="grid-column: span 2;">Overlay Label: <b id="resSpecOverlay" style="color: #FCD34D;">None</b></div>
           </div>
 
           <a href="#" class="m3-filled-button" id="downloadCurrentClipBtn" download style="text-decoration: none;">
@@ -1567,6 +1693,66 @@
         </div>
       </div>
 
+      <!-- Part Overlay Custom Message Modal (Matching Android PartMessageDialog) -->
+      <div class="m3-dialog-overlay" id="partMessageModal">
+        <div class="m3-dialog-card" style="max-width: 370px; padding: 20px;">
+          <div class="m3-dialog-title" style="justify-content: space-between; margin-bottom: 6px;">
+            <span style="display: inline-flex; align-items: center; gap: 6px;">
+              <span>💬</span>
+              <span id="partModalTitleText">Part 1 Overlay Message</span>
+            </span>
+            <span id="partModalLastBadge" class="part-last-tag" style="display: none;">LAST PART</span>
+          </div>
+          <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 10px;">
+            Set a custom message for this split clip (overrides global template).
+          </div>
+
+          <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">
+            Label Visibility for this part:
+          </div>
+          <div class="m3-segmented-row" id="partMsgVisSegmented" style="margin-bottom: 12px;">
+            <div class="m3-segment-item selected" data-vis="default">Default</div>
+            <div class="m3-segment-item" data-vis="show">Show</div>
+            <div class="m3-segment-item" data-vis="hide">Hide</div>
+          </div>
+
+          <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">
+            Custom Message (optional):
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 8px;">
+            <input type="text" id="partModalTextInput" placeholder="e.g. The End, Part {n}/{total}" style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12.5px;">
+            <button type="button" id="partModalClearTextBtn" title="Clear message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+          </div>
+
+          <div id="partModalQuickSection">
+            <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 5px;">
+              Quick Tokens &amp; Presets:
+            </div>
+            <div class="choice-chips-wrap" id="partModalQuickChips" style="margin-bottom: 10px;">
+              <div class="m3-choice-chip" data-token="{n}">+{n}</div>
+              <div class="m3-choice-chip" data-token="{total}">+{total}</div>
+              <div class="m3-choice-chip" data-token="{name}">+{name}</div>
+              <div class="m3-choice-chip" data-preset="The End">The End</div>
+              <div class="m3-choice-chip" data-preset="Part {n}/{total} • The End">Part {n}/{total} • The End</div>
+              <div class="m3-choice-chip" data-preset="To Be Continued...">To Be Continued...</div>
+              <div class="m3-choice-chip" data-preset="Wait for the end!">Wait for the end!</div>
+            </div>
+          </div>
+
+          <div style="background: rgba(0, 0, 0, 0.3); border: 1px dashed var(--md-sys-color-outline-variant); border-radius: 10px; padding: 10px; text-align: center; margin-bottom: 14px;">
+            <div style="font-size: 9.5px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 6px;">CLIP BADGE PREVIEW:</div>
+            <div id="partModalPreviewBadgeWrap" style="display: inline-flex; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 18px; padding: 6px 18px; max-width: 100%;">
+              <span id="partModalPreviewText" style="color: white; font-weight: 700; font-size: 13px; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">The End</span>
+            </div>
+          </div>
+
+          <div class="m3-dialog-actions">
+            <button type="button" class="m3-outlined-button" id="partModalCancelBtn" style="width: auto;">Cancel</button>
+            <button type="button" class="m3-filled-button" id="partModalSaveBtn" style="width: auto;">Save Message</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Material 3 Error / Notice Dialog Modal -->
       <div class="m3-dialog-overlay" id="m3DialogOverlay">
         <div class="m3-dialog-card">
@@ -1623,6 +1809,10 @@
     let selectedFontSize = 52;
 
     let plannedSegments = [];
+    let partOverlayOverrides = {}; // partIndex -> { visibility: 'default'|'show'|'hide', customMessage: string, fromEndShortcut?: boolean }
+    let lastPlannedVideoPath = null;
+    let editingPartIndex = null;
+    let modalVisibility = 'default';
     let exportedClips = [];
     let currentResultIdx = 0;
 
@@ -1768,8 +1958,14 @@
       document.getElementById('trimEndRange').value = meta.duration;
       updateTrimLabels();
 
-      // Custom base name default
+      // Custom base name default & reset per-video overlay overrides
       document.getElementById('customBaseNameInput').value = meta.filename.split('.')[0];
+      if (lastPlannedVideoPath !== meta.filepath) {
+        partOverlayOverrides = {};
+        document.getElementById('lastPartMessageInput').value = '';
+        document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(c => c.classList.remove('selected'));
+        updateBadgePreview();
+      }
 
       // Handle truncated / partial file detection
       const truncCard = document.getElementById('truncatedFileCard');
@@ -2206,20 +2402,77 @@
       });
     });
 
+    // Overlay Token & Per-Part Override Resolution Helpers
+    function sanitizeBaseName(name) {
+      return (name || 'video').trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'video';
+    }
+
+    function getEffectiveBaseName() {
+      const custom = document.getElementById('customBaseNameInput').value.trim();
+      if (custom) return sanitizeBaseName(custom);
+      if (activeVideoMeta && activeVideoMeta.filename) {
+        return sanitizeBaseName(activeVideoMeta.filename.replace(/\.[^/.]+$/, ''));
+      }
+      return 'video';
+    }
+
+    function substituteOverlayTokens(tpl, partIdx, totalParts) {
+      if (!tpl) return '';
+      const baseName = getEffectiveBaseName();
+      return String(tpl)
+        .replaceAll('{n}', String(partIdx))
+        .replaceAll('{total}', String(totalParts))
+        .replaceAll('{name}', baseName);
+    }
+
+    function resolvePartOverlay(partIdx, totalParts) {
+      const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
+      const ov = partOverlayOverrides[partIdx] || { visibility: 'default', customMessage: '' };
+      const customMsg = (ov.customMessage || '').trim();
+
+      if (ov.visibility === 'hide') {
+        return { rawTemplate: null, resolvedText: null, source: 'hidden' };
+      }
+      if (customMsg.length > 0) {
+        return {
+          rawTemplate: customMsg,
+          resolvedText: substituteOverlayTokens(customMsg, partIdx, totalParts),
+          source: 'custom',
+        };
+      }
+      if (ov.visibility === 'show') {
+        return {
+          rawTemplate: tpl,
+          resolvedText: substituteOverlayTokens(tpl, partIdx, totalParts),
+          source: 'template',
+        };
+      }
+      if (overlayMode === 'always' || (overlayMode === 'auto' && totalParts > 1)) {
+        return {
+          rawTemplate: tpl,
+          resolvedText: substituteOverlayTokens(tpl, partIdx, totalParts),
+          source: 'template',
+        };
+      }
+      return { rawTemplate: null, resolvedText: null, source: 'none' };
+    }
+
     // Step 3: Overlay Mode Segmented
     document.querySelectorAll('#overlayModeSegmented .m3-segment-item').forEach(seg => {
       seg.addEventListener('click', () => {
         document.querySelectorAll('#overlayModeSegmented .m3-segment-item').forEach(s => s.classList.remove('selected'));
         seg.classList.add('selected');
         overlayMode = seg.getAttribute('data-mode');
-        document.getElementById('overlayOptionsBlock').style.display = (overlayMode === 'never') ? 'none' : 'block';
+        // Keep Safe Zone Position, Font Size, and Last-Part Custom Message visible even when auto-numbering is Never
+        document.getElementById('autoTemplateBlock').style.display = (overlayMode === 'never') ? 'none' : 'block';
         if (overlayMode === 'auto') {
           document.getElementById('overlayModeDesc').textContent = 'Auto: Adds Part badge only if video splits into 2+ parts.';
         } else if (overlayMode === 'always') {
           document.getElementById('overlayModeDesc').textContent = 'Always: Adds Part badge to every clip, including single clips.';
         } else {
-          document.getElementById('overlayModeDesc').textContent = 'Never: No text overlay rendered on generated clips.';
+          document.getElementById('overlayModeDesc').textContent = 'Never: No automatic part numbers (custom part messages still render).';
         }
+        updateBadgePreview();
         log(`Overlay Mode: ${overlayMode}`, 'info');
       });
     });
@@ -2246,16 +2499,318 @@
     });
 
     document.getElementById('overlayTemplateInput').addEventListener('input', updateBadgePreview);
+    document.getElementById('customBaseNameInput').addEventListener('input', updateBadgePreview);
+
+    // Step 3: Optional Last Split Custom Message
+    const lastPartInputEl = document.getElementById('lastPartMessageInput');
+    function syncLastPartQuickChipsHighlight() {
+      const val = lastPartInputEl.value.trim();
+      document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(chip => {
+        chip.classList.toggle('selected', chip.getAttribute('data-msg') === val);
+      });
+    }
+
+    lastPartInputEl.addEventListener('input', () => {
+      syncLastPartQuickChipsHighlight();
+      updateBadgePreview();
+    });
+
+    document.getElementById('clearLastPartMsgBtn').addEventListener('click', () => {
+      lastPartInputEl.value = '';
+      syncLastPartQuickChipsHighlight();
+      updateBadgePreview();
+      log('Cleared Last Split custom message.', 'info');
+    });
+
+    document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const msg = chip.getAttribute('data-msg') || '';
+        lastPartInputEl.value = msg;
+        syncLastPartQuickChipsHighlight();
+        updateBadgePreview();
+        log(`Last Split Message set: "${msg}"`, 'info');
+      });
+    });
 
     function updateBadgePreview() {
       const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
-      const sample = tpl.replace('{n}', '1').replace('{total}', '20').replace('{name}', 'video');
+      const lastMsg = lastPartInputEl.value.trim();
+      const previewLabelEl = document.getElementById('badgePreviewLabel');
       const badgePreview = document.getElementById('badgePreviewText');
-      if (badgePreview) {
-        badgePreview.textContent = sample;
-        badgePreview.style.fontSize = `${Math.round(selectedFontSize * 0.28)}px`;
+      if (!badgePreview) return;
+
+      if (overlayMode === 'never' && lastMsg) {
+        if (previewLabelEl) previewLabelEl.textContent = 'LIVE BADGE PREVIEW (LAST SPLIT):';
+        badgePreview.textContent = substituteOverlayTokens(lastMsg, 20, 20);
+        badgePreview.style.opacity = '1';
+      } else if (overlayMode === 'never') {
+        if (previewLabelEl) previewLabelEl.textContent = 'LIVE OVERLAY BADGE PREVIEW:';
+        badgePreview.textContent = 'No Auto Label (Add custom per part)';
+        badgePreview.style.opacity = '0.55';
+      } else {
+        if (previewLabelEl) previewLabelEl.textContent = 'LIVE OVERLAY BADGE PREVIEW:';
+        badgePreview.textContent = substituteOverlayTokens(tpl, 1, 20);
+        badgePreview.style.opacity = '1';
       }
+      badgePreview.style.fontSize = `${Math.round(selectedFontSize * 0.28)}px`;
     }
+
+    // Step 4: Render Plan Parts List cleanly using safe DOM creation
+    function renderPlanPartsList(selectedStateMap = null) {
+      const total = plannedSegments.length;
+      const itemsWrapper = document.getElementById('planPartsItemsWrapper');
+      itemsWrapper.innerHTML = '';
+
+      plannedSegments.forEach((seg, idxPos) => {
+        const isLast = (idxPos === total - 1);
+        const isChecked = selectedStateMap ? (selectedStateMap[seg.index] !== false) : true;
+        const ovResolved = resolvePartOverlay(seg.index, total);
+
+        const tile = document.createElement('div');
+        tile.className = `part-tile${isChecked ? ' selected' : ''}`;
+        tile.setAttribute('data-idx', seg.index);
+
+        const topRow = document.createElement('div');
+        topRow.className = 'part-top-row';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'part-checkbox';
+        checkbox.checked = isChecked;
+        checkbox.addEventListener('change', (e) => {
+          tile.classList.toggle('selected', e.target.checked);
+          updatePlanCount();
+        });
+
+        const numCircle = document.createElement('div');
+        numCircle.className = 'part-num-circle';
+        numCircle.textContent = String(seg.index);
+
+        const detailsCol = document.createElement('div');
+        detailsCol.className = 'part-details-col';
+
+        const timeRow = document.createElement('div');
+        timeRow.className = 'part-time-row';
+
+        const timeRange = document.createElement('div');
+        timeRange.className = 'part-time-range';
+        timeRange.textContent = `${seg.start.toFixed(1)}s ➔ ${seg.end.toFixed(1)}s (${seg.duration.toFixed(1)}s)`;
+        timeRow.appendChild(timeRange);
+
+        if (isLast && total > 0) {
+          const lastTag = document.createElement('span');
+          lastTag.className = 'part-last-tag';
+          lastTag.textContent = 'LAST';
+          timeRow.appendChild(lastTag);
+        }
+
+        const filenameDiv = document.createElement('div');
+        filenameDiv.className = 'part-filename';
+        filenameDiv.textContent = seg.name;
+
+        detailsCol.appendChild(timeRow);
+        detailsCol.appendChild(filenameDiv);
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'part-edit-msg-btn';
+        editBtn.title = `Customize overlay message for Part ${seg.index}`;
+        editBtn.textContent = '✏️ Msg';
+        editBtn.addEventListener('click', () => openPartMessageModal(seg.index));
+
+        const readyBadge = document.createElement('div');
+        readyBadge.className = 'part-tag-badge';
+        readyBadge.textContent = 'READY';
+
+        topRow.appendChild(checkbox);
+        topRow.appendChild(numCircle);
+        topRow.appendChild(detailsCol);
+        topRow.appendChild(editBtn);
+        topRow.appendChild(readyBadge);
+
+        const msgBar = document.createElement('div');
+        msgBar.className = 'part-msg-bar';
+        if (ovResolved.source === 'custom') msgBar.classList.add('is-custom');
+        else if (ovResolved.source === 'hidden' || ovResolved.source === 'none') msgBar.classList.add('is-hidden');
+        msgBar.addEventListener('click', () => openPartMessageModal(seg.index));
+
+        const msgPreviewSpan = document.createElement('span');
+        msgPreviewSpan.className = 'part-msg-preview-text';
+        if (ovResolved.source === 'custom') {
+          msgPreviewSpan.textContent = `💬 Custom: "${ovResolved.resolvedText}"`;
+        } else if (ovResolved.source === 'template') {
+          msgPreviewSpan.textContent = `🏷️ Overlay: "${ovResolved.resolvedText}"`;
+        } else if (ovResolved.source === 'hidden') {
+          msgPreviewSpan.textContent = '🚫 Overlay hidden on this part';
+        } else {
+          msgPreviewSpan.textContent = isLast
+            ? '➕ No overlay — tap to add "The End" or custom msg'
+            : '➕ No overlay — tap to add custom message';
+        }
+
+        const msgActionHint = document.createElement('span');
+        msgActionHint.className = 'part-msg-action-hint';
+        msgActionHint.textContent = (ovResolved.source === 'none') ? 'Add' : 'Edit';
+
+        msgBar.appendChild(msgPreviewSpan);
+        msgBar.appendChild(msgActionHint);
+
+        tile.appendChild(topRow);
+        tile.appendChild(msgBar);
+        itemsWrapper.appendChild(tile);
+      });
+
+      const endQuickBtn = document.getElementById('editLastPartMsgBtn');
+      if (endQuickBtn) {
+        endQuickBtn.style.display = total > 0 ? 'inline-block' : 'none';
+      }
+      updatePlanCount();
+    }
+
+    // Step 4: Part Overlay Custom Message Modal Logic
+    function updatePartModalPreview() {
+      if (editingPartIndex === null) return;
+      const total = plannedSegments.length || 1;
+      const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
+      const customMsg = document.getElementById('partModalTextInput').value.trim();
+
+      const previewEl = document.getElementById('partModalPreviewText');
+      const wrapEl = document.getElementById('partModalPreviewBadgeWrap');
+      const inputEl = document.getElementById('partModalTextInput');
+      const quickSection = document.getElementById('partModalQuickSection');
+
+      const isHidden = (modalVisibility === 'hide');
+      inputEl.disabled = isHidden;
+      inputEl.style.opacity = isHidden ? '0.45' : '1';
+      if (quickSection) quickSection.style.opacity = isHidden ? '0.45' : '1';
+      if (quickSection) quickSection.style.pointerEvents = isHidden ? 'none' : 'auto';
+
+      let previewText = null;
+      if (isHidden) {
+        previewText = 'Hidden (No overlay on this clip)';
+        wrapEl.style.opacity = '0.45';
+      } else if (customMsg.length > 0) {
+        previewText = substituteOverlayTokens(customMsg, editingPartIndex, total);
+        wrapEl.style.opacity = '1';
+      } else if (modalVisibility === 'show' || overlayMode === 'always' || (overlayMode === 'auto' && total > 1)) {
+        previewText = substituteOverlayTokens(tpl, editingPartIndex, total);
+        wrapEl.style.opacity = '1';
+      } else {
+        previewText = 'No overlay (Type above to set one)';
+        wrapEl.style.opacity = '0.55';
+      }
+      previewEl.textContent = previewText;
+    }
+
+    function openPartMessageModal(partIndex) {
+      if (!plannedSegments.length) return;
+      editingPartIndex = partIndex;
+      const lastIndex = plannedSegments[plannedSegments.length - 1].index;
+      const isLast = (partIndex === lastIndex);
+
+      document.getElementById('partModalTitleText').textContent = `Part ${partIndex} Message`;
+      document.getElementById('partModalLastBadge').style.display = isLast ? 'inline-block' : 'none';
+
+      const currentOv = partOverlayOverrides[partIndex] || { visibility: 'default', customMessage: '' };
+      modalVisibility = currentOv.visibility || 'default';
+      document.getElementById('partModalTextInput').value = currentOv.customMessage || '';
+
+      document.querySelectorAll('#partMsgVisSegmented .m3-segment-item').forEach(seg => {
+        seg.classList.toggle('selected', seg.getAttribute('data-vis') === modalVisibility);
+      });
+
+      updatePartModalPreview();
+      document.getElementById('partMessageModal').style.display = 'flex';
+    }
+
+    document.querySelectorAll('#partMsgVisSegmented .m3-segment-item').forEach(seg => {
+      seg.addEventListener('click', () => {
+        document.querySelectorAll('#partMsgVisSegmented .m3-segment-item').forEach(s => s.classList.remove('selected'));
+        seg.classList.add('selected');
+        modalVisibility = seg.getAttribute('data-vis') || 'default';
+        updatePartModalPreview();
+      });
+    });
+
+    document.getElementById('partModalTextInput').addEventListener('input', updatePartModalPreview);
+
+    document.getElementById('partModalClearTextBtn').addEventListener('click', () => {
+      document.getElementById('partModalTextInput').value = '';
+      updatePartModalPreview();
+    });
+
+    document.querySelectorAll('#partModalQuickChips .m3-choice-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const token = chip.getAttribute('data-token');
+        const preset = chip.getAttribute('data-preset');
+        const inputEl = document.getElementById('partModalTextInput');
+        if (token) {
+          const start = inputEl.selectionStart ?? inputEl.value.length;
+          const end = inputEl.selectionEnd ?? inputEl.value.length;
+          inputEl.value = inputEl.value.slice(0, start) + token + inputEl.value.slice(end);
+          const nextPos = start + token.length;
+          inputEl.focus();
+          inputEl.setSelectionRange(nextPos, nextPos);
+        } else if (preset) {
+          inputEl.value = preset;
+        }
+        updatePartModalPreview();
+      });
+    });
+
+    document.getElementById('partModalCancelBtn').addEventListener('click', () => {
+      document.getElementById('partMessageModal').style.display = 'none';
+      editingPartIndex = null;
+    });
+
+    document.getElementById('partModalSaveBtn').addEventListener('click', () => {
+      if (editingPartIndex === null) return;
+      const msg = document.getElementById('partModalTextInput').value.trim();
+
+      if (modalVisibility === 'default' && msg === '') {
+        delete partOverlayOverrides[editingPartIndex];
+      } else {
+        partOverlayOverrides[editingPartIndex] = {
+          visibility: modalVisibility,
+          customMessage: msg,
+          fromEndShortcut: false,
+        };
+      }
+
+      // Keep Step 3 Last Split shortcut synced if editing the final clip
+      if (plannedSegments.length > 0 && editingPartIndex === plannedSegments[plannedSegments.length - 1].index) {
+        lastPartInputEl.value = (modalVisibility === 'hide') ? '' : msg;
+        syncLastPartQuickChipsHighlight();
+        updateBadgePreview();
+      }
+
+      // Preserve current checkbox selections across re-render
+      const selectedMap = {};
+      document.querySelectorAll('.part-tile').forEach(t => {
+        const idx = parseInt(t.getAttribute('data-idx'));
+        const cb = t.querySelector('.part-checkbox');
+        if (!isNaN(idx) && cb) selectedMap[idx] = cb.checked;
+      });
+      renderPlanPartsList(selectedMap);
+
+      const resolved = resolvePartOverlay(editingPartIndex, plannedSegments.length);
+      if (resolved.source === 'custom') {
+        log(`Part ${editingPartIndex} custom message set: "${resolved.resolvedText}"`, 'success');
+      } else if (resolved.source === 'hidden') {
+        log(`Part ${editingPartIndex} overlay explicitly hidden.`, 'info');
+      } else {
+        log(`Part ${editingPartIndex} overlay reset to project default.`, 'info');
+      }
+
+      document.getElementById('partMessageModal').style.display = 'none';
+      editingPartIndex = null;
+    });
+
+    document.getElementById('editLastPartMsgBtn').addEventListener('click', () => {
+      if (plannedSegments.length > 0) {
+        openPartMessageModal(plannedSegments[plannedSegments.length - 1].index);
+      }
+    });
 
     // Step 3 -> Step 4: Calculate Plan
     document.getElementById('btnToStep4').addEventListener('click', async () => {
@@ -2282,41 +2837,43 @@
         plannedSegments = res.segments;
         const total = plannedSegments.length;
 
+        if (lastPlannedVideoPath !== activeVideoPath) {
+          partOverlayOverrides = {};
+          lastPlannedVideoPath = activeVideoPath;
+        }
+
+        // Sync optional Step 3 "Last Split Message" to the current final part
+        if (total > 0) {
+          const lastIdx = plannedSegments[total - 1].index;
+          Object.keys(partOverlayOverrides).forEach(k => {
+            if (parseInt(k) !== lastIdx && partOverlayOverrides[k]?.fromEndShortcut) {
+              delete partOverlayOverrides[k];
+            }
+          });
+          const endMsg = lastPartInputEl.value.trim();
+          if (endMsg.length > 0) {
+            if (!partOverlayOverrides[lastIdx] || partOverlayOverrides[lastIdx].fromEndShortcut) {
+              partOverlayOverrides[lastIdx] = {
+                visibility: 'default',
+                customMessage: endMsg,
+                fromEndShortcut: true,
+              };
+            }
+          } else if (partOverlayOverrides[lastIdx]?.fromEndShortcut) {
+            delete partOverlayOverrides[lastIdx];
+          }
+        }
+
         document.getElementById('planTotalPartsCircle').textContent = total;
         document.getElementById('planHeaderTitle').textContent = `${total} Short${total > 1 ? 's' : ''} Planned`;
         const fitLabel = (selectedCanvasRatio === 'original')
           ? 'Original Size'
           : (isCropToFill ? 'Crop to Fill' : `Full Video (${backgroundFillType === 'blur' ? 'Blurred BG' : 'Solid Pad'})`);
         document.getElementById('planHeaderSub').textContent = `Trimmed: ${(trimEndSec - trimStartSec).toFixed(1)}s • ${fitLabel} • Contiguous`;
-        document.getElementById('btnStartExport').textContent = `🚀 Start Creating Shorts (${total} Clip${total > 1 ? 's' : ''})`;
 
-        const itemsWrapper = document.getElementById('planPartsItemsWrapper');
-        itemsWrapper.innerHTML = '';
-
-        plannedSegments.forEach(seg => {
-          const tile = document.createElement('div');
-          tile.className = 'part-tile selected';
-          tile.setAttribute('data-idx', seg.index);
-          tile.innerHTML = `
-            <input type="checkbox" class="part-checkbox" checked>
-            <div class="part-num-circle">${seg.index}</div>
-            <div class="part-details-col">
-              <div class="part-time-range">${seg.start.toFixed(1)}s ➔ ${seg.end.toFixed(1)}s (${seg.duration.toFixed(1)}s)</div>
-              <div class="part-filename">${seg.name}</div>
-            </div>
-            <div class="part-tag-badge">READY</div>
-          `;
-          itemsWrapper.appendChild(tile);
-        });
-
-        // Add checkbox listeners
-        document.querySelectorAll('.part-checkbox').forEach(cb => {
-          cb.addEventListener('change', (e) => {
-            const parent = e.target.closest('.part-tile');
-            parent.classList.toggle('selected', e.target.checked);
-            updatePlanCount();
-          });
-        });
+        allSelected = true;
+        document.getElementById('toggleSelectAllBtn').textContent = 'Deselect All';
+        renderPlanPartsList();
 
         log(`Plan calculated: ${total} contiguous clip(s) ready.`, 'success');
         goToStep(4);
@@ -2350,16 +2907,8 @@
 
       const selectedTiles = Array.from(document.querySelectorAll('.part-tile.selected'));
       const totalClips = selectedTiles.length;
+      const totalPlanned = plannedSegments.length || totalClips;
       exportedClips = [];
-
-      // Determine overlay text
-      const template = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
-      let effectiveOverlay = null;
-      if (overlayMode === 'always') {
-        effectiveOverlay = template;
-      } else if (overlayMode === 'auto') {
-        effectiveOverlay = (totalClips > 1) ? template : null;
-      }
 
       // Determine transcoding mode
       let effectiveMode = 'blur_background';
@@ -2403,6 +2952,7 @@
         const segIdx = parseInt(tile.getAttribute('data-idx'));
         const seg = plannedSegments.find(s => s.index === segIdx) || plannedSegments[i];
         const clipNum = i + 1;
+        const ovResolved = resolvePartOverlay(seg.index, totalPlanned);
 
         // INCREMENT CLIP COUNTER (Clip 1 of 4 -> Clip 2 of 4)
         document.getElementById('m3ClipCounterText').textContent = `Clip ${clipNum} of ${totalClips}`;
@@ -2412,7 +2962,8 @@
         document.getElementById('activeClipLinearBar').style.width = '0%';
         document.getElementById('activeClipStageMsg').textContent = `${actionDesc} (0%)...`;
 
-        log(`[Clip ${clipNum}/${totalClips}] Transcoding: ${seg.duration}s @ ${effectiveMode} (${selectedCanvasRatio})...`, 'info');
+        const overlayLogSuffix = ovResolved.resolvedText ? ` • Overlay: "${ovResolved.resolvedText}"` : '';
+        log(`[Clip ${clipNum}/${totalClips}] Transcoding: ${seg.duration}s @ ${effectiveMode} (${selectedCanvasRatio})${overlayLogSuffix}...`, 'info');
 
         // Linear bar simulation tick
         let simPct = 10;
@@ -2437,7 +2988,8 @@
               vertical_align: verticalAlign,
               segment: seg,
               total_clips: totalClips,
-              overlay_text: effectiveOverlay,
+              total_parts: totalPlanned,
+              overlay_text: ovResolved.rawTemplate,
               overlay_position: overlayPosition,
               font_size: selectedFontSize,
               audio_track_idx: selectedAudioTrackIdx,
@@ -2509,9 +3061,7 @@
       try {
         const count = exportedClips.length;
         document.getElementById('resultsTitle').textContent = `Successfully created ${count} ${count === 1 ? 'clip' : 'clips'}!`;
-        const baseName = (typeof selectedVideo !== 'undefined' && selectedVideo && selectedVideo.filename) 
-          ? selectedVideo.filename.replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_")
-          : "StoryFeed_Clips";
+        const baseName = getEffectiveBaseName() || 'StoryFeed_Clips';
         const savedPathEl = document.getElementById('resultsSavedPath');
         if (savedPathEl) {
           savedPathEl.textContent = `Saved to: Movies/StoryFeed/${baseName}/`;
@@ -2536,7 +3086,10 @@
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `clip-pill-btn ${idx === 0 ? 'active' : ''}`;
-          btn.textContent = `Part ${clip.index} (${clip.duration}s)`;
+          btn.textContent = clip.overlay_text
+            ? `Part ${clip.index} • ${clip.overlay_text.length > 14 ? clip.overlay_text.slice(0, 13) + '…' : clip.overlay_text}`
+            : `Part ${clip.index} (${clip.duration}s)`;
+          if (clip.overlay_text) btn.title = `Overlay: ${clip.overlay_text}`;
           btn.addEventListener('click', () => {
             document.querySelectorAll('.clip-pill-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
@@ -2562,6 +3115,10 @@
 
       document.getElementById('resSpecRes').textContent = clip.resolution;
       document.getElementById('resSpecDur').textContent = `${clip.duration}s`;
+      const resOverlayEl = document.getElementById('resSpecOverlay');
+      if (resOverlayEl) {
+        resOverlayEl.textContent = clip.overlay_text || 'None';
+      }
 
       const dlBtn = document.getElementById('downloadCurrentClipBtn');
       dlBtn.href = clip.download_url;
