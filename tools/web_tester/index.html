@@ -1128,6 +1128,7 @@
                 <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-top: 2px;" id="resumeSessionDesc"></div>
                 <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
                   <button type="button" id="btnResumeLastSession" style="background: #2563EB; border: none; color: white; font-size: 11.5px; font-weight: 700; padding: 7px 12px; border-radius: 8px; cursor: pointer;">🔄 Resume From Last Issue</button>
+                  <button type="button" id="btnResumePublishYouTube" style="background: linear-gradient(135deg, #FF0033, #DC2626); border: none; color: white; font-size: 11px; font-weight: 700; padding: 7px 10px; border-radius: 8px; cursor: pointer; display: none;">📺 AI &amp; Publish Saved</button>
                   <button type="button" id="btnDiscardLastSession" style="background: transparent; border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); font-size: 11px; font-weight: 600; padding: 7px 10px; border-radius: 8px; cursor: pointer;">Discard</button>
                 </div>
               </div>
@@ -1581,9 +1582,10 @@
               <div style="font-size: 11px; color: #86EFAC; font-weight: 600;" id="planResumeText">
                 Saved clips detected on disk.
               </div>
-              <div style="display: flex; gap: 6px;">
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                 <button type="button" id="btnSelectRemainingParts" style="background: rgba(74, 222, 128, 0.2); border: 1px solid rgba(74, 222, 128, 0.45); color: #4ADE80; font-size: 10.5px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">Select Remaining</button>
                 <button type="button" id="btnViewExistingClips" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; font-size: 10.5px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">View Saved</button>
+                <button type="button" id="btnPublishExistingClips" style="background: linear-gradient(135deg, #FF0033, #DC2626); border: none; color: white; font-size: 10.5px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer; display: none;">🚀 AI &amp; Publish</button>
               </div>
             </div>
           </div>
@@ -1749,20 +1751,86 @@
             </div>
           </div>
 
-          <!-- AI Series Context & Scheduling Cadence -->
+          <!-- AI Series Context, Format, Language & Full YouTube Studio Settings -->
           <div class="m3-card">
-            <div class="m3-card-title">✨ AI Reach SEO &amp; Schedule Cadence</div>
+            <div class="m3-card-title">✨ AI Reach SEO &amp; YouTube Studio Defaults</div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-              <input type="text" id="ytSeriesTitleInput" placeholder="Series / Movie Title" style="grid-column: span 2; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 12px;">
+              <input type="text" id="ytSeriesTitleInput" placeholder="Series / Video Title" style="grid-column: span 2; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 12px;">
               <input type="text" id="ytNicheInput" value="Entertainment" placeholder="Niche (e.g. Action, Tutorial)" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;">
-              <input type="text" id="ytLanguageInput" value="English" placeholder="Language" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;">
+              <select id="ytDefaultCategorySelect" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                <option value="24">24 - Entertainment</option>
+                <option value="1">1 - Film &amp; Animation</option>
+                <option value="22">22 - People &amp; Blogs</option>
+                <option value="27">27 - Education</option>
+                <option value="20">20 - Gaming</option>
+                <option value="28">28 - Science &amp; Tech</option>
+                <option value="23">23 - Comedy</option>
+                <option value="10">10 - Music</option>
+                <option value="17">17 - Sports</option>
+                <option value="26">26 - Howto &amp; Style</option>
+                <option value="25">25 - News &amp; Politics</option>
+                <option value="2">2 - Autos &amp; Vehicles</option>
+                <option value="15">15 - Pets &amp; Animals</option>
+                <option value="19">19 - Travel &amp; Events</option>
+              </select>
             </div>
 
-            <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Publish Mode:</div>
-            <div class="m3-segmented-row" id="ytScheduleModeSeg" style="margin-bottom: 8px;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Title/Desc Language:</div>
+                <select id="ytDefaultLanguageSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                  <option value="en">English (en)</option>
+                  <option value="hi">Hindi (hi)</option>
+                  <option value="es">Spanish (es)</option>
+                  <option value="fr">French (fr)</option>
+                  <option value="de">German (de)</option>
+                  <option value="pt">Portuguese (pt)</option>
+                  <option value="ja">Japanese (ja)</option>
+                  <option value="ko">Korean (ko)</option>
+                  <option value="ar">Arabic (ar)</option>
+                  <option value="ta">Tamil (ta)</option>
+                  <option value="te">Telugu (te)</option>
+                  <option value="bn">Bengali (bn)</option>
+                  <option value="mr">Marathi (mr)</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Spoken Audio Language:</div>
+                <select id="ytAudioLanguageSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                  <option value="en">English (en)</option>
+                  <option value="hi">Hindi (hi)</option>
+                  <option value="es">Spanish (es)</option>
+                  <option value="fr">French (fr)</option>
+                  <option value="de">German (de)</option>
+                  <option value="pt">Portuguese (pt)</option>
+                  <option value="ja">Japanese (ja)</option>
+                  <option value="ko">Korean (ko)</option>
+                  <option value="ar">Arabic (ar)</option>
+                  <option value="ta">Tamil (ta)</option>
+                  <option value="te">Telugu (te)</option>
+                  <option value="bn">Bengali (bn)</option>
+                  <option value="mr">Marathi (mr)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Video Format:</div>
+            <div class="m3-segmented-row" id="ytVideoTypeSeg" style="margin-bottom: 4px;">
+              <div class="m3-segment-item selected" data-vtype="auto">Auto</div>
+              <div class="m3-segment-item" data-vtype="shorts">YouTube Short</div>
+              <div class="m3-segment-item" data-vtype="standard_video">Standard Video</div>
+            </div>
+            <div id="ytVideoTypeHint" style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">
+              Auto detects vertical/square ≤180s clips as #Shorts; landscape 16:9 or &gt;180s videos publish cleanly without #Shorts.
+            </div>
+
+            <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Publish Visibility &amp; Schedule:</div>
+            <div class="m3-segmented-row" id="ytScheduleModeSeg" style="margin-bottom: 8px; flex-wrap: wrap;">
               <div class="m3-segment-item selected" data-pmode="interval">Every N Hrs</div>
               <div class="m3-segment-item" data-pmode="daily_slots">Daily Slots</div>
-              <div class="m3-segment-item" data-pmode="private">Upload Draft</div>
+              <div class="m3-segment-item" data-pmode="public">Public Now</div>
+              <div class="m3-segment-item" data-pmode="unlisted">Unlisted</div>
+              <div class="m3-segment-item" data-pmode="private">Draft</div>
             </div>
 
             <div id="ytScheduleInputsWrap" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
@@ -1791,15 +1859,49 @@
               </label>
             </div>
 
-            <div class="m3-switch-tile" style="padding: 4px 0; margin: 0 0 8px 0; border: none;">
-              <div class="switch-info-col">
-                <div class="switch-title" style="font-size: 11px;">Made for Kids (COPPA)</div>
+            <details id="ytStudioAdvancedDetails" style="margin: 6px 0 10px 0; background: rgba(255,255,255,0.03); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 10px; padding: 8px 10px;">
+              <summary style="font-size: 11px; font-weight: 700; color: var(--md-sys-color-on-surface); cursor: pointer;">
+                🎛️ YouTube Studio Options (COPPA, AI Disclosure, License, Subs)
+              </summary>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0;">
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">License:</div>
+                  <select id="ytLicenseSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 5px 6px; border-radius: 8px; font-size: 10.5px;">
+                    <option value="youtube">Standard YouTube License</option>
+                    <option value="creativeCommon">Creative Commons - Attribution</option>
+                  </select>
+                </div>
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Recording Date (Optional):</div>
+                  <input type="date" id="ytRecordingDateInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 5px 6px; border-radius: 8px; font-size: 10.5px;">
+                </div>
               </div>
-              <label class="m3-switch">
-                <input type="checkbox" id="ytMadeForKidsSwitch">
-                <span class="m3-switch-track"></span>
-              </label>
-            </div>
+
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Made for Kids (COPPA)</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytMadeForKidsSwitch"><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Altered / Synthetic Content (AI)</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytSyntheticMediaSwitch"><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Paid Promotion / Sponsorship</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytPaidPromoSwitch"><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Allow Embedding</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytEmbeddableSwitch" checked><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Show Public Likes / Stats</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytPublicStatsSwitch" checked><span class="m3-switch-track"></span></label>
+              </div>
+              <div class="m3-switch-tile" style="padding: 3px 0; margin: 0; border: none;">
+                <div class="switch-info-col"><div class="switch-title" style="font-size: 10.5px;">Notify Subscribers on Publish</div></div>
+                <label class="m3-switch"><input type="checkbox" id="ytNotifySubsSwitch" checked><span class="m3-switch-track"></span></label>
+              </div>
+            </details>
 
             <div style="display: flex; gap: 6px;">
               <button type="button" class="m3-filled-button" id="ytGenerateAllBtn" style="flex: 1; padding: 8px; font-size: 11.5px;">✨ Generate AI SEO (All)</button>
@@ -1973,28 +2075,37 @@
 
       <!-- YouTube Clip Metadata Editor Modal -->
       <div class="m3-dialog-overlay" id="ytEditItemModal">
-        <div class="m3-dialog-card" style="max-width: 390px; padding: 18px;">
-          <div class="m3-dialog-title" style="margin-bottom: 8px;">
-            <span>✏️</span>
-            <span id="ytEditModalTitle">Edit Part Metadata</span>
+        <div class="m3-dialog-card" style="max-width: 410px; max-height: 88vh; overflow-y: auto; padding: 16px;">
+          <div class="m3-dialog-title" style="margin-bottom: 8px; justify-content: space-between;">
+            <span style="display: flex; align-items: center; gap: 6px;"><span>✏️</span><span id="ytEditModalTitle">Edit Part Metadata</span></span>
+            <button type="button" id="ytEditRegenerateAiBtn" style="background: rgba(139,92,246,0.22); border: 1px solid rgba(139,92,246,0.45); color: #C4B5FD; font-size: 10.5px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">✨ Regen AI</button>
           </div>
           <div style="display: grid; gap: 8px; margin-bottom: 12px;">
             <div>
-              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Title (max 100 chars):</div>
+              <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">
+                <span>Title (max 100 chars):</span>
+                <span id="ytEditTitleCount">0/100</span>
+              </div>
               <input type="text" id="ytEditTitleInput" maxlength="100" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 12px;">
             </div>
             <div>
-              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Description:</div>
-              <textarea id="ytEditDescInput" rows="4" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; resize: vertical;"></textarea>
+              <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">
+                <span>Description:</span>
+                <span id="ytEditDescCount">0/5000</span>
+              </div>
+              <textarea id="ytEditDescInput" rows="4" maxlength="5000" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; resize: vertical;"></textarea>
             </div>
             <div>
-              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Tags (comma-separated, max 500 chars total):</div>
+              <div style="display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">
+                <span>Tags (comma-separated, max 500 chars total):</span>
+                <span id="ytEditTagsCount">0/500</span>
+              </div>
               <input type="text" id="ytEditTagsInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 11.5px;">
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
               <div>
-                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Category ID:</div>
-                <select id="ytEditCategorySelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 11px;">
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Category:</div>
+                <select id="ytEditCategorySelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
                   <option value="24">24 - Entertainment</option>
                   <option value="1">1 - Film &amp; Animation</option>
                   <option value="22">22 - People &amp; Blogs</option>
@@ -2004,12 +2115,122 @@
                   <option value="23">23 - Comedy</option>
                   <option value="10">10 - Music</option>
                   <option value="17">17 - Sports</option>
+                  <option value="26">26 - Howto &amp; Style</option>
+                  <option value="25">25 - News &amp; Politics</option>
+                  <option value="2">2 - Autos &amp; Vehicles</option>
+                  <option value="15">15 - Pets &amp; Animals</option>
+                  <option value="19">19 - Travel &amp; Events</option>
                 </select>
               </div>
               <div>
-                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Publish Time (UTC ISO):</div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Video Format:</div>
+                <select id="ytEditVideoTypeSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
+                  <option value="use_default">Use Queue Default</option>
+                  <option value="auto">Auto Detect</option>
+                  <option value="shorts">YouTube Short (#Shorts)</option>
+                  <option value="standard_video">Standard Video</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Title Language:</div>
+                <select id="ytEditDefaultLangSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
+                  <option value="">Use Default</option>
+                  <option value="en">English (en)</option>
+                  <option value="hi">Hindi (hi)</option>
+                  <option value="es">Spanish (es)</option>
+                  <option value="fr">French (fr)</option>
+                  <option value="de">German (de)</option>
+                  <option value="pt">Portuguese (pt)</option>
+                  <option value="ja">Japanese (ja)</option>
+                  <option value="ko">Korean (ko)</option>
+                  <option value="ar">Arabic (ar)</option>
+                  <option value="ta">Tamil (ta)</option>
+                  <option value="te">Telugu (te)</option>
+                  <option value="bn">Bengali (bn)</option>
+                  <option value="mr">Marathi (mr)</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Audio Language:</div>
+                <select id="ytEditAudioLangSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
+                  <option value="">Use Default</option>
+                  <option value="en">English (en)</option>
+                  <option value="hi">Hindi (hi)</option>
+                  <option value="es">Spanish (es)</option>
+                  <option value="fr">French (fr)</option>
+                  <option value="de">German (de)</option>
+                  <option value="pt">Portuguese (pt)</option>
+                  <option value="ja">Japanese (ja)</option>
+                  <option value="ko">Korean (ko)</option>
+                  <option value="ar">Arabic (ar)</option>
+                  <option value="ta">Tamil (ta)</option>
+                  <option value="te">Telugu (te)</option>
+                  <option value="bn">Bengali (bn)</option>
+                  <option value="mr">Marathi (mr)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Visibility Mode:</div>
+                <select id="ytEditPublishModeSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
+                  <option value="use_default">Use Queue Default</option>
+                  <option value="scheduled">Scheduled (publishAt)</option>
+                  <option value="public">Public Now</option>
+                  <option value="unlisted">Unlisted Now</option>
+                  <option value="private">Private Draft</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Schedule UTC ISO:</div>
                 <input type="text" id="ytEditPublishAtInput" placeholder="2026-12-01T14:00:00Z" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 10.5px;">
               </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">License:</div>
+                <select id="ytEditLicenseSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 10.5px;">
+                  <option value="use_default">Use Default</option>
+                  <option value="youtube">Standard YouTube</option>
+                  <option value="creativeCommon">Creative Commons</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Recording Date:</div>
+                <input type="date" id="ytEditRecordingDateInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 5px 6px; border-radius: 8px; font-size: 10.5px;">
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 10.5px; color: var(--md-sys-color-on-surface); background: rgba(255,255,255,0.03); padding: 6px 8px; border-radius: 8px;">
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditMadeForKidsCheck"> Made for Kids</label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditSyntheticCheck"> Altered / AI Content</label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditPaidPromoCheck"> Paid Promotion</label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditEmbeddableCheck" checked> Allow Embedding</label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditPublicStatsCheck" checked> Public Stats</label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;"><input type="checkbox" id="ytEditNotifySubsCheck" checked> Notify Subscribers</label>
+            </div>
+
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Custom Thumbnail (for Standard Videos / Shorts Cover):</div>
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <div id="ytEditThumbPreviewWrap" style="display: none; width: 64px; height: 36px; border-radius: 6px; overflow: hidden; border: 1px solid var(--md-sys-color-outline-variant); background: #000;">
+                  <img id="ytEditThumbPreviewImg" alt="Thumbnail preview" style="width: 100%; height: 100%; object-fit: cover;">
+                </div>
+                <button type="button" id="ytEditExtractThumbBtn" class="m3-outlined-button" style="width: auto; padding: 5px 8px; font-size: 10.5px;">🎞️ Auto Frame</button>
+                <button type="button" id="ytEditUploadThumbBtn" class="m3-outlined-button" style="width: auto; padding: 5px 8px; font-size: 10.5px;">🖼️ Upload Image</button>
+                <button type="button" id="ytEditClearThumbBtn" class="m3-outlined-button" style="width: auto; padding: 5px 8px; font-size: 10.5px; display: none;">✕</button>
+                <input type="file" id="ytEditThumbFileInput" accept="image/jpeg,image/png,image/webp" style="display: none;">
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">First / Pinned Comment Hook (Optional):</div>
+              <textarea id="ytEditPinnedCommentInput" rows="2" placeholder="Optional engaging first comment to post..." style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px; resize: vertical;"></textarea>
             </div>
           </div>
           <div class="m3-dialog-actions">
@@ -2345,8 +2566,9 @@
       log(`Navigated to: ${title.textContent}`, 'info');
     }
 
+    let ytReturnStep = 6;
     document.getElementById('appBarBackBtn').addEventListener('click', () => {
-      if (currentStep === 7) goToStep(6);
+      if (currentStep === 7) goToStep(ytReturnStep);
       else if (currentStep > 1 && currentStep <= 4) goToStep(currentStep - 1);
     });
 
@@ -2966,6 +3188,7 @@
             const titleEl = document.getElementById('resumeSessionTitle');
             const descEl = document.getElementById('resumeSessionDesc');
             const btnResume = document.getElementById('btnResumeLastSession');
+            const btnResumeYt = document.getElementById('btnResumePublishYouTube');
             const btnDiscard = document.getElementById('btnDiscardLastSession');
             if (!card) return;
 
@@ -2974,6 +3197,27 @@
               ? `Last stopped/failed at Part ${saved.lastFailedPartIndex}. Click Resume to pick up cleanly from Part ${saved.lastFailedPartIndex}.`
               : `Saved plan/settings (${saved.customBaseName || res.metadata.filename}). Click Resume to continue from saved clips.`;
             card.style.display = 'block';
+
+            const folderCandidate = sanitizeBaseName(
+              saved.customBaseName || res.metadata.base_name || (res.metadata.filename || '').replace(/\.[^/.]+$/, '')
+            );
+            fetch(`/api/existing_clips?folder_name=${encodeURIComponent(folderCandidate)}`)
+              .then(r => r.json())
+              .then(existingRes => {
+                const clips = existingRes.clips || [];
+                if (btnResumeYt && clips.length > 0) {
+                  btnResumeYt.style.display = 'inline-block';
+                  btnResumeYt.textContent = `📺 AI & Publish ${clips.length} Saved`;
+                  btnResumeYt.onclick = () => {
+                    setSourceVideo(res.metadata, { preserveSession: true });
+                    applySavedStateToControls(saved);
+                    card.style.display = 'none';
+                    exportedClips = clips;
+                    openYouTubePublisherFromResults(1);
+                  };
+                }
+              })
+              .catch(() => {});
 
             btnResume.onclick = async () => {
               setSourceVideo(res.metadata, { preserveSession: true });
@@ -3525,6 +3769,7 @@
         const resumeBanner = document.getElementById('planResumeBanner');
         const btnSelRem = document.getElementById('btnSelectRemainingParts');
         const btnViewSaved = document.getElementById('btnViewExistingClips');
+        const btnPubSaved = document.getElementById('btnPublishExistingClips');
 
         if (resumeBanner && (existingIndices.length > 0 || autoResumeFromPart)) {
           resumeBanner.style.display = 'block';
@@ -3540,6 +3785,10 @@
           if (btnViewSaved) {
             btnViewSaved.style.display = existingIndices.length > 0 ? 'inline-block' : 'none';
             btnViewSaved.textContent = `View ${existingIndices.length} Saved`;
+          }
+          if (btnPubSaved) {
+            btnPubSaved.style.display = existingIndices.length > 0 ? 'inline-block' : 'none';
+            btnPubSaved.textContent = `🚀 AI & Publish (${existingIndices.length})`;
           }
         } else if (resumeBanner) {
           resumeBanner.style.display = 'none';
@@ -3603,6 +3852,13 @@
       exportedClips = saved;
       setupResultsScreen();
       goToStep(6);
+    });
+
+    document.getElementById('btnPublishExistingClips').addEventListener('click', () => {
+      const saved = Object.values(existingDiskClipsMap).sort((a, b) => a.index - b.index);
+      if (saved.length === 0) return;
+      exportedClips = saved;
+      openYouTubePublisherFromResults(4);
     });
 
     // Toggle Select All
@@ -4040,13 +4296,49 @@
     // =========================================================================
     // STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
     // =========================================================================
-    const YT_QUEUE_STORAGE_KEY = 'storyfeed_yt_queue_v1';
+    const YT_QUEUE_STORAGE_KEY = 'storyfeed_yt_queue_v2';
     let ytPublishItems = [];
-    let ytPublishMode = 'interval'; // 'interval' | 'daily_slots' | 'private'
+    let ytPublishMode = 'interval'; // 'interval' | 'daily_slots' | 'public' | 'unlisted' | 'private'
+    let ytVideoType = 'auto'; // 'auto' | 'shorts' | 'standard_video'
     let ytSeriesPlaylistId = '';
     let ytSeriesPlaylistUrl = '';
     let ytEditingItemIdx = null;
     let ytFailedItemIdx = null;
+
+    function parseClipDimensions(clip) {
+      let width = Number(clip?.width || 0);
+      let height = Number(clip?.height || 0);
+      if ((!width || !height) && typeof clip?.resolution === 'string') {
+        const parts = clip.resolution.toLowerCase().split('x');
+        if (parts.length === 2) {
+          width = parseInt(parts[0], 10) || 0;
+          height = parseInt(parts[1], 10) || 0;
+        }
+      }
+      return { width, height };
+    }
+
+    function resolveItemIsShort(item) {
+      const vt = (item.videoTypeOverride && item.videoTypeOverride !== 'use_default')
+        ? item.videoTypeOverride
+        : ytVideoType;
+      if (vt === 'shorts') return true;
+      if (vt === 'standard_video') return false;
+      const dur = Number(item.duration || 0);
+      if (dur > 180.0) return false;
+      const w = Number(item.width || 0);
+      const h = Number(item.height || 0);
+      if (w > 0 && h > 0) return w <= h;
+      return selectedCanvasRatio === '9:16' || selectedCanvasRatio === '1:1';
+    }
+
+    function resolveEffectivePublishMode(item) {
+      if (item.publishModeOverride && item.publishModeOverride !== 'use_default') {
+        return item.publishModeOverride;
+      }
+      if (ytPublishMode === 'interval' || ytPublishMode === 'daily_slots') return 'scheduled';
+      return ytPublishMode;
+    }
 
     function saveYouTubeQueueCheckpoint() {
       try {
@@ -4054,14 +4346,54 @@
           folderName: getEffectiveBaseName() || 'ShortsSeries',
           seriesTitle: document.getElementById('ytSeriesTitleInput').value,
           niche: document.getElementById('ytNicheInput').value,
-          language: document.getElementById('ytLanguageInput').value,
+          defaultCategoryId: document.getElementById('ytDefaultCategorySelect').value,
+          defaultLanguage: document.getElementById('ytDefaultLanguageSelect').value,
+          defaultAudioLanguage: document.getElementById('ytAudioLanguageSelect').value,
+          videoType: ytVideoType,
           publishMode: ytPublishMode,
+          license: document.getElementById('ytLicenseSelect').value,
+          recordingDate: document.getElementById('ytRecordingDateInput').value,
+          madeForKids: document.getElementById('ytMadeForKidsSwitch').checked,
+          containsSyntheticMedia: document.getElementById('ytSyntheticMediaSwitch').checked,
+          hasPaidPromotion: document.getElementById('ytPaidPromoSwitch').checked,
+          embeddable: document.getElementById('ytEmbeddableSwitch').checked,
+          publicStatsViewable: document.getElementById('ytPublicStatsSwitch').checked,
+          notifySubscribers: document.getElementById('ytNotifySubsSwitch').checked,
           playlistId: ytSeriesPlaylistId,
           playlistUrl: ytSeriesPlaylistUrl,
           items: ytPublishItems,
           updatedAt: Date.now(),
         }));
       } catch (_) {}
+    }
+
+    function populateSelectFromSource(selectEl, source, isCategory = false, includeEmptyLabel = '') {
+      if (!selectEl || !source) return;
+      const entries = Array.isArray(source)
+        ? source.map(e => [e.id ?? e.code ?? '', e.name ?? ''])
+        : Object.entries(source);
+      if (entries.length === 0) return;
+
+      const prev = selectEl.value;
+      selectEl.innerHTML = '';
+      if (includeEmptyLabel) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = includeEmptyLabel;
+        selectEl.appendChild(opt);
+      }
+      entries.forEach(([val, label]) => {
+        if (!isCategory && val === '' && includeEmptyLabel) return;
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = isCategory ? `${val} - ${label}` : label;
+        selectEl.appendChild(opt);
+      });
+      if (prev && Array.from(selectEl.options).some(o => o.value === prev)) {
+        selectEl.value = prev;
+      } else if (!includeEmptyLabel && selectEl.options.length > 0 && !prev) {
+        selectEl.value = selectEl.options[0].value;
+      }
     }
 
     async function refreshYouTubeStatus() {
@@ -4073,6 +4405,16 @@
         const redirHint = document.getElementById('ytRedirectUriHint');
         if (redirHint && res.redirect_uri) {
           redirHint.textContent = `OAuth Redirect URI: ${res.redirect_uri}`;
+        }
+        if (res.categories) {
+          populateSelectFromSource(document.getElementById('ytDefaultCategorySelect'), res.categories, true);
+          populateSelectFromSource(document.getElementById('ytEditCategorySelect'), res.categories, true);
+        }
+        if (res.languages) {
+          populateSelectFromSource(document.getElementById('ytDefaultLanguageSelect'), res.languages, false);
+          populateSelectFromSource(document.getElementById('ytAudioLanguageSelect'), res.languages, false);
+          populateSelectFromSource(document.getElementById('ytEditDefaultLangSelect'), res.languages, false, 'Use Default');
+          populateSelectFromSource(document.getElementById('ytEditAudioLangSelect'), res.languages, false, 'Use Default');
         }
         if (res.connected) {
           badge.textContent = 'Connected';
@@ -4106,7 +4448,8 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
-    function openYouTubePublisherFromResults() {
+    function openYouTubePublisherFromResults(returnStep = 6) {
+      ytReturnStep = typeof returnStep === 'number' ? returnStep : 6;
       const startInput = document.getElementById('ytStartDateTimeInput');
       if (!startInput.value) startInput.value = defaultLocalStartDateTime();
       const base = (getEffectiveBaseName() || 'ShortsSeries').replace(/[_-]+/g, ' ').trim();
@@ -4135,23 +4478,50 @@
         ytSeriesPlaylistUrl = '';
       }
 
+      const defaultCat = document.getElementById('ytDefaultCategorySelect').value || '24';
       const totalParts = exportedClips.length;
       ytPublishItems = exportedClips.map((clip, i) => {
         const prev = prevByClipName[clip.name];
         if (prev) return prev;
+        const dims = parseClipDimensions(clip);
+        const tempItem = { duration: clip.duration || 0, width: dims.width, height: dims.height, videoTypeOverride: 'use_default' };
+        const isShort = resolveItemIsShort(tempItem);
+        const partIdx = clip.index || (i + 1);
+        const titleSuffix = isShort ? ' #Shorts' : '';
         return {
           idx: i,
-          partIndex: clip.index || (i + 1),
+          partIndex: partIdx,
           totalParts,
           clipName: clip.name,
           duration: clip.duration || 0,
+          width: dims.width,
+          height: dims.height,
           overlayText: clip.overlay_text || '',
           selected: true,
-          status: 'pending', // 'pending' | 'ai_ready' | 'uploading' | 'published' | 'failed'
-          title: `${base} | Part ${clip.index || (i + 1)}/${totalParts} #Shorts`,
-          description: `Part ${clip.index || (i + 1)} of ${totalParts} — ${base}.\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts`,
-          tags: ['shorts', 'youtubeshorts', base.toLowerCase()],
-          categoryId: '24',
+          status: 'pending',
+          title: `${base} | Part ${partIdx}/${totalParts}${titleSuffix}`.slice(0, 100),
+          description: isShort
+            ? `Part ${partIdx} of ${totalParts} — ${base}.\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts`
+            : `Part ${partIdx} of ${totalParts} — ${base}.\nWatch the full episode and subscribe for more parts!`,
+          tags: isShort
+            ? ['shorts', 'youtubeshorts', base.toLowerCase()]
+            : [base.toLowerCase(), `${base.toLowerCase()} part ${partIdx}`],
+          categoryId: defaultCat,
+          videoTypeOverride: 'use_default',
+          defaultLanguage: '',
+          defaultAudioLanguage: '',
+          publishModeOverride: 'use_default',
+          licenseOverride: 'use_default',
+          recordingDate: '',
+          madeForKids: null,
+          containsSyntheticMedia: null,
+          hasPaidPromotion: null,
+          embeddable: null,
+          publicStatsViewable: null,
+          notifySubscribers: null,
+          thumbnailName: '',
+          thumbnailUrl: '',
+          pinnedComment: '',
           publishAt: '',
           videoId: '',
           studioUrl: '',
@@ -4171,9 +4541,12 @@
       const selectedIndices = ytPublishItems
         .map((it, idx) => (it.status !== 'published' ? idx : -1))
         .filter(idx => idx >= 0);
-      if (ytPublishMode === 'private' || selectedIndices.length === 0) {
+      const isTimedMode = ytPublishMode === 'interval' || ytPublishMode === 'daily_slots';
+      if (!isTimedMode || selectedIndices.length === 0) {
         ytPublishItems.forEach(it => {
-          if (it.status !== 'published' && ytPublishMode === 'private') it.publishAt = '';
+          if (it.status !== 'published' && !isTimedMode && (!it.publishModeOverride || it.publishModeOverride === 'use_default')) {
+            it.publishAt = '';
+          }
         });
         renderYouTubeQueueList();
         saveYouTubeQueueCheckpoint();
@@ -4210,14 +4583,17 @@
       }
     }
 
-    function formatUtcToLocalLabel(isoUtc) {
-      if (!isoUtc) return 'Draft (Private)';
+    function formatItemVisibilityLabel(it) {
+      const effMode = resolveEffectivePublishMode(it);
+      if (effMode === 'public') return 'Public Now';
+      if (effMode === 'unlisted') return 'Unlisted Now';
+      if (effMode === 'private' || !it.publishAt) return 'Private Draft';
       try {
-        const d = new Date(isoUtc);
-        if (isNaN(d.getTime())) return isoUtc;
+        const d = new Date(it.publishAt);
+        if (isNaN(d.getTime())) return it.publishAt;
         return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
       } catch (_) {
-        return isoUtc;
+        return it.publishAt;
       }
     }
 
@@ -4266,10 +4642,13 @@
         tLine.style.fontWeight = '700';
         tLine.style.color = '#fff';
         tLine.textContent = `Part ${it.partIndex}: ${it.title}`;
+        const fmtTag = resolveItemIsShort(it) ? 'SHORT' : 'VIDEO';
+        const thumbFlag = it.thumbnailName ? ' • 🖼️ Thumb' : '';
+        const aiFlag = it.containsSyntheticMedia === true ? ' • 🤖 AI-Disc' : '';
         const subLine = document.createElement('div');
         subLine.style.fontSize = '10px';
         subLine.style.color = 'var(--md-sys-color-on-surface-variant)';
-        subLine.textContent = `📅 ${formatUtcToLocalLabel(it.publishAt)} • 🏷️ ${(it.tags || []).length} tags`;
+        subLine.textContent = `[${fmtTag}] 📅 ${formatItemVisibilityLabel(it)} • 🏷️ ${(it.tags || []).length}${thumbFlag}${aiFlag}`;
         info.appendChild(tLine);
         info.appendChild(subLine);
 
@@ -4306,42 +4685,223 @@
       });
     }
 
+    function updateYtEditCounters() {
+      const titleVal = document.getElementById('ytEditTitleInput').value || '';
+      const descVal = document.getElementById('ytEditDescInput').value || '';
+      const tagsList = (document.getElementById('ytEditTagsInput').value || '')
+        .split(',').map(s => s.trim()).filter(Boolean);
+      const tagBudget = tagsList.reduce((acc, t) => acc + (t.includes(' ') ? t.length + 2 : t.length) + 1, 0);
+
+      const tCount = document.getElementById('ytEditTitleCount');
+      tCount.textContent = `${titleVal.length}/100`;
+      tCount.style.color = titleVal.length > 95 ? '#FCA5A5' : 'var(--md-sys-color-on-surface-variant)';
+
+      document.getElementById('ytEditDescCount').textContent = `${descVal.length}/5000`;
+
+      const tagCountEl = document.getElementById('ytEditTagsCount');
+      tagCountEl.textContent = `${Math.max(0, tagBudget - 1)}/500`;
+      tagCountEl.style.color = (tagBudget - 1) > 500 ? '#FCA5A5' : 'var(--md-sys-color-on-surface-variant)';
+    }
+
+    function syncThumbPreviewInModal(thumbName, thumbUrl) {
+      const wrap = document.getElementById('ytEditThumbPreviewWrap');
+      const img = document.getElementById('ytEditThumbPreviewImg');
+      const clearBtn = document.getElementById('ytEditClearThumbBtn');
+      if (thumbName && thumbUrl) {
+        img.src = thumbUrl;
+        wrap.style.display = 'block';
+        clearBtn.style.display = 'inline-flex';
+      } else {
+        img.removeAttribute('src');
+        wrap.style.display = 'none';
+        clearBtn.style.display = 'none';
+      }
+      wrap.dataset.thumbName = thumbName || '';
+      wrap.dataset.thumbUrl = thumbUrl || '';
+    }
+
     function openYtEditModal(idx) {
       ytEditingItemIdx = idx;
       const it = ytPublishItems[idx];
-      document.getElementById('ytEditModalTitle').textContent = `Edit Part ${it.partIndex} Metadata`;
+      document.getElementById('ytEditModalTitle').textContent = `Edit Part ${it.partIndex} Studio Fields`;
       document.getElementById('ytEditTitleInput').value = it.title || '';
       document.getElementById('ytEditDescInput').value = it.description || '';
       document.getElementById('ytEditTagsInput').value = (it.tags || []).join(', ');
-      document.getElementById('ytEditCategorySelect').value = it.categoryId || '24';
+      document.getElementById('ytEditCategorySelect').value = it.categoryId || document.getElementById('ytDefaultCategorySelect').value || '24';
+      document.getElementById('ytEditVideoTypeSelect').value = it.videoTypeOverride || 'use_default';
+      document.getElementById('ytEditDefaultLangSelect').value = it.defaultLanguage || '';
+      document.getElementById('ytEditAudioLangSelect').value = it.defaultAudioLanguage || '';
+      document.getElementById('ytEditPublishModeSelect').value = it.publishModeOverride || 'use_default';
       document.getElementById('ytEditPublishAtInput').value = it.publishAt || '';
+      document.getElementById('ytEditLicenseSelect').value = it.licenseOverride || 'use_default';
+      document.getElementById('ytEditRecordingDateInput').value = it.recordingDate || document.getElementById('ytRecordingDateInput').value || '';
+
+      document.getElementById('ytEditMadeForKidsCheck').checked = it.madeForKids !== null ? it.madeForKids : document.getElementById('ytMadeForKidsSwitch').checked;
+      document.getElementById('ytEditSyntheticCheck').checked = it.containsSyntheticMedia !== null ? it.containsSyntheticMedia : document.getElementById('ytSyntheticMediaSwitch').checked;
+      document.getElementById('ytEditPaidPromoCheck').checked = it.hasPaidPromotion !== null ? it.hasPaidPromotion : document.getElementById('ytPaidPromoSwitch').checked;
+      document.getElementById('ytEditEmbeddableCheck').checked = it.embeddable !== null ? it.embeddable : document.getElementById('ytEmbeddableSwitch').checked;
+      document.getElementById('ytEditPublicStatsCheck').checked = it.publicStatsViewable !== null ? it.publicStatsViewable : document.getElementById('ytPublicStatsSwitch').checked;
+      document.getElementById('ytEditNotifySubsCheck').checked = it.notifySubscribers !== null ? it.notifySubscribers : document.getElementById('ytNotifySubsSwitch').checked;
+      document.getElementById('ytEditPinnedCommentInput').value = it.pinnedComment || '';
+
+      syncThumbPreviewInModal(it.thumbnailName || '', it.thumbnailUrl || '');
+      updateYtEditCounters();
       document.getElementById('ytEditItemModal').style.display = 'flex';
     }
+
+    ['ytEditTitleInput', 'ytEditDescInput', 'ytEditTagsInput'].forEach(id => {
+      document.getElementById(id).addEventListener('input', updateYtEditCounters);
+    });
+
+    document.getElementById('ytEditExtractThumbBtn').addEventListener('click', async () => {
+      if (ytEditingItemIdx === null) return;
+      const it = ytPublishItems[ytEditingItemIdx];
+      const btn = document.getElementById('ytEditExtractThumbBtn');
+      btn.disabled = true;
+      btn.textContent = '⏳ Extracting...';
+      try {
+        const res = await fetch('/api/youtube/extract_thumbnail', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clip_name: it.clipName,
+            folder_name: getEffectiveBaseName() || 'StoryFeed_Clips',
+            duration: it.duration || 0,
+          }),
+        }).then(r => r.json());
+        if (!res.success) throw new Error(res.error || 'Frame extraction failed');
+        syncThumbPreviewInModal(res.thumbnail_name, res.thumbnail_url);
+      } catch (err) {
+        log(`Thumbnail extract warning: ${err.message}`, 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🎞️ Auto Frame';
+      }
+    });
+
+    document.getElementById('ytEditUploadThumbBtn').addEventListener('click', () => {
+      document.getElementById('ytEditThumbFileInput').click();
+    });
+
+    document.getElementById('ytEditThumbFileInput').addEventListener('change', async (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = '';
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const res = await fetch('/api/youtube/upload_thumbnail', { method: 'POST', body: fd }).then(r => r.json());
+        if (!res.success) throw new Error(res.error || 'Thumbnail upload failed');
+        syncThumbPreviewInModal(res.thumbnail_name, res.thumbnail_url);
+      } catch (err) {
+        showDialog('Thumbnail Upload Issue', err.message, '⚠️');
+      }
+    });
+
+    document.getElementById('ytEditClearThumbBtn').addEventListener('click', () => {
+      syncThumbPreviewInModal('', '');
+    });
+
+    document.getElementById('ytEditRegenerateAiBtn').addEventListener('click', async () => {
+      if (ytEditingItemIdx === null) return;
+      const it = ytPublishItems[ytEditingItemIdx];
+      const btn = document.getElementById('ytEditRegenerateAiBtn');
+      btn.disabled = true;
+      btn.textContent = '✨ Thinking...';
+      try {
+        const vTypeSel = document.getElementById('ytEditVideoTypeSelect').value;
+        const effectiveVt = (vTypeSel && vTypeSel !== 'use_default') ? vTypeSel : ytVideoType;
+        const prevIdx = ytEditingItemIdx > 0 ? ytPublishItems[ytEditingItemIdx - 1].title : '';
+        const res = await generateMetadataForItem(it, prevIdx, effectiveVt);
+        if (res && res.success) {
+          document.getElementById('ytEditTitleInput').value = res.title || '';
+          document.getElementById('ytEditDescInput').value = res.description || '';
+          document.getElementById('ytEditTagsInput').value = (res.tags || []).join(', ');
+          if (res.categoryId) document.getElementById('ytEditCategorySelect').value = res.categoryId;
+          if (res.defaultLanguage) document.getElementById('ytEditDefaultLangSelect').value = res.defaultLanguage;
+          if (res.defaultAudioLanguage) document.getElementById('ytEditAudioLangSelect').value = res.defaultAudioLanguage;
+          if (res.pinnedComment != null) document.getElementById('ytEditPinnedCommentInput').value = res.pinnedComment;
+          if (typeof res.containsSyntheticMedia === 'boolean') {
+            document.getElementById('ytEditSyntheticCheck').checked = res.containsSyntheticMedia;
+          }
+          updateYtEditCounters();
+        }
+      } catch (err) {
+        log(`Regenerate AI error: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ Regen AI';
+      }
+    });
 
     document.getElementById('ytEditCancelBtn').addEventListener('click', () => {
       document.getElementById('ytEditItemModal').style.display = 'none';
     });
+
     document.getElementById('ytEditSaveBtn').addEventListener('click', () => {
       if (ytEditingItemIdx === null) return;
       const it = ytPublishItems[ytEditingItemIdx];
       it.title = document.getElementById('ytEditTitleInput').value.trim().slice(0, 100);
-      it.description = document.getElementById('ytEditDescInput').value.trim();
+      it.description = document.getElementById('ytEditDescInput').value.trim().slice(0, 5000);
       it.tags = document.getElementById('ytEditTagsInput').value.split(',').map(s => s.trim()).filter(Boolean);
       it.categoryId = document.getElementById('ytEditCategorySelect').value || '24';
+      it.videoTypeOverride = document.getElementById('ytEditVideoTypeSelect').value || 'use_default';
+      it.defaultLanguage = document.getElementById('ytEditDefaultLangSelect').value || '';
+      it.defaultAudioLanguage = document.getElementById('ytEditAudioLangSelect').value || '';
+      it.publishModeOverride = document.getElementById('ytEditPublishModeSelect').value || 'use_default';
       it.publishAt = document.getElementById('ytEditPublishAtInput').value.trim();
+      it.licenseOverride = document.getElementById('ytEditLicenseSelect').value || 'use_default';
+      it.recordingDate = document.getElementById('ytEditRecordingDateInput').value || '';
+      it.madeForKids = document.getElementById('ytEditMadeForKidsCheck').checked;
+      it.containsSyntheticMedia = document.getElementById('ytEditSyntheticCheck').checked;
+      it.hasPaidPromotion = document.getElementById('ytEditPaidPromoCheck').checked;
+      it.embeddable = document.getElementById('ytEditEmbeddableCheck').checked;
+      it.publicStatsViewable = document.getElementById('ytEditPublicStatsCheck').checked;
+      it.notifySubscribers = document.getElementById('ytEditNotifySubsCheck').checked;
+      it.pinnedComment = document.getElementById('ytEditPinnedCommentInput').value.trim();
+
+      const thumbWrap = document.getElementById('ytEditThumbPreviewWrap');
+      it.thumbnailName = thumbWrap.dataset.thumbName || '';
+      it.thumbnailUrl = thumbWrap.dataset.thumbUrl || '';
+
       document.getElementById('ytEditItemModal').style.display = 'none';
       renderYouTubeQueueList();
       saveYouTubeQueueCheckpoint();
     });
 
-    async function runGenerateAllAiMetadata() {
-      const btn = document.getElementById('ytGenerateAllBtn');
+    async function generateMetadataForItem(it, previousTitle = '', overrideVideoType = null) {
       const geminiKey = document.getElementById('ytGeminiKeyInput').value.trim();
       const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || 'ShortsSeries';
       const niche = document.getElementById('ytNicheInput').value.trim() || 'Entertainment';
-      const language = document.getElementById('ytLanguageInput').value.trim() || 'English';
+      const language = document.getElementById('ytDefaultLanguageSelect').value || 'en';
       const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+      const effectiveVt = overrideVideoType || ((it.videoTypeOverride && it.videoTypeOverride !== 'use_default') ? it.videoTypeOverride : ytVideoType);
 
+      return await fetch('/api/ai/generate_metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gemini_api_key: geminiKey,
+          series_title: seriesTitle,
+          folder_name: folderName,
+          clip_name: it.clipName,
+          part_index: it.partIndex,
+          total_parts: it.totalParts,
+          niche,
+          language,
+          duration: it.duration,
+          width: it.width || 0,
+          height: it.height || 0,
+          video_type: effectiveVt,
+          overlay_text: it.overlayText,
+          playlist_url: ytSeriesPlaylistUrl,
+          previous_title: previousTitle,
+        }),
+      }).then(r => r.json());
+    }
+
+    async function runGenerateAllAiMetadata() {
+      const btn = document.getElementById('ytGenerateAllBtn');
       btn.disabled = true;
       btn.textContent = '✨ Analyzing Clips...';
       let prevTitle = '';
@@ -4351,29 +4911,18 @@
           const it = ytPublishItems[i];
           if (!it.selected || it.status === 'published') continue;
           btn.textContent = `✨ AI ${i + 1}/${ytPublishItems.length}...`;
-          const res = await fetch('/api/ai/generate_metadata', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              gemini_api_key: geminiKey,
-              series_title: seriesTitle,
-              folder_name: folderName,
-              clip_name: it.clipName,
-              part_index: it.partIndex,
-              total_parts: it.totalParts,
-              niche,
-              language,
-              duration: it.duration,
-              overlay_text: it.overlayText,
-              playlist_url: ytSeriesPlaylistUrl,
-              previous_title: prevTitle,
-            }),
-          }).then(r => r.json());
+          const res = await generateMetadataForItem(it, prevTitle);
           if (res.success) {
             it.title = res.title;
             it.description = res.description;
             it.tags = res.tags || [];
             it.categoryId = res.categoryId || '24';
+            if (res.defaultLanguage) it.defaultLanguage = res.defaultLanguage;
+            if (res.defaultAudioLanguage) it.defaultAudioLanguage = res.defaultAudioLanguage;
+            if (res.pinnedComment != null) it.pinnedComment = res.pinnedComment;
+            if (typeof res.containsSyntheticMedia === 'boolean') {
+              it.containsSyntheticMedia = res.containsSyntheticMedia;
+            }
             it.aiSource = res.source || 'gemini';
             it.status = 'ai_ready';
             prevTitle = it.title;
@@ -4381,7 +4930,7 @@
           }
         }
         saveYouTubeQueueCheckpoint();
-        log(`Generated Shorts SEO metadata for selected clips!`, 'success');
+        log('Generated full YouTube Studio SEO metadata for selected clips!', 'success');
       } catch (err) {
         log(`AI generation error: ${err.message}`, 'error');
       } finally {
@@ -4393,9 +4942,18 @@
     async function runYouTubePublishQueue(startFromPos = 0) {
       const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
       const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || folderName;
-      const madeForKids = document.getElementById('ytMadeForKidsSwitch').checked;
       const createPl = document.getElementById('ytCreatePlaylistSwitch').checked;
-      const language = document.getElementById('ytLanguageInput').value.trim();
+
+      const defLang = document.getElementById('ytDefaultLanguageSelect').value || 'en';
+      const defAudioLang = document.getElementById('ytAudioLanguageSelect').value || defLang;
+      const defLicense = document.getElementById('ytLicenseSelect').value || 'youtube';
+      const defRecDate = document.getElementById('ytRecordingDateInput').value || '';
+      const defKids = document.getElementById('ytMadeForKidsSwitch').checked;
+      const defSynth = document.getElementById('ytSyntheticMediaSwitch').checked;
+      const defPaid = document.getElementById('ytPaidPromoSwitch').checked;
+      const defEmbed = document.getElementById('ytEmbeddableSwitch').checked;
+      const defStats = document.getElementById('ytPublicStatsSwitch').checked;
+      const defNotify = document.getElementById('ytNotifySubsSwitch').checked;
 
       const progCard = document.getElementById('ytPublishProgressCard');
       const progTitle = document.getElementById('ytPublishProgressTitle');
@@ -4411,7 +4969,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               title: `${seriesTitle} — Full Series`,
-              description: `All Shorts episodes for ${seriesTitle}. Watch from Part 1! #Shorts`,
+              description: `All episodes for ${seriesTitle}. Watch from Part 1!`,
               privacy_status: 'public',
             }),
           }).then(r => r.json());
@@ -4430,12 +4988,16 @@
         const it = ytPublishItems[i];
         if (!it.selected || it.status === 'published') continue;
 
+        const effMode = resolveEffectivePublishMode(it);
+        const effVt = (it.videoTypeOverride && it.videoTypeOverride !== 'use_default') ? it.videoTypeOverride : ytVideoType;
+        const effLicense = (it.licenseOverride && it.licenseOverride !== 'use_default') ? it.licenseOverride : defLicense;
+
         it.status = 'uploading';
         it.errorMsg = '';
         renderYouTubeQueueList();
         progTitle.textContent = `Uploading Part ${it.partIndex}/${it.totalParts}: ${it.clipName}`;
         progBar.style.width = '5%';
-        progSub.textContent = it.publishAt ? `Scheduled for ${formatUtcToLocalLabel(it.publishAt)}` : 'Private draft';
+        progSub.textContent = `Mode: ${formatItemVisibilityLabel(it)} • Resumable transfer`;
 
         try {
           const startRes = await fetch('/api/youtube/publish_single_start', {
@@ -4450,11 +5012,24 @@
               title: it.title,
               description: it.description,
               tags: it.tags,
-              categoryId: it.categoryId,
-              default_language: language,
-              publish_mode: ytPublishMode === 'private' ? 'private' : 'scheduled',
-              publish_at: ytPublishMode === 'private' ? '' : it.publishAt,
-              made_for_kids: madeForKids,
+              categoryId: it.categoryId || document.getElementById('ytDefaultCategorySelect').value || '24',
+              default_language: it.defaultLanguage || defLang,
+              default_audio_language: it.defaultAudioLanguage || defAudioLang,
+              publish_mode: effMode,
+              publish_at: effMode === 'scheduled' ? it.publishAt : '',
+              made_for_kids: it.madeForKids !== null ? it.madeForKids : defKids,
+              contains_synthetic_media: it.containsSyntheticMedia !== null ? it.containsSyntheticMedia : defSynth,
+              has_paid_promotion: it.hasPaidPromotion !== null ? it.hasPaidPromotion : defPaid,
+              embeddable: it.embeddable !== null ? it.embeddable : defEmbed,
+              public_stats_viewable: it.publicStatsViewable !== null ? it.publicStatsViewable : defStats,
+              notify_subscribers: it.notifySubscribers !== null ? it.notifySubscribers : defNotify,
+              license: effLicense,
+              recording_date: it.recordingDate || defRecDate,
+              video_type: effVt,
+              width: it.width || 0,
+              height: it.height || 0,
+              duration: it.duration || 0,
+              thumbnail_name: it.thumbnailName || '',
               playlist_id: ytSeriesPlaylistId,
               playlist_url: ytSeriesPlaylistUrl,
             }),
@@ -4478,7 +5053,7 @@
           it.errorMsg = '';
           renderYouTubeQueueList();
           saveYouTubeQueueCheckpoint();
-          log(`Part ${it.partIndex} scheduled in YouTube Studio (${it.videoId}) @ ${it.publishAt || 'private'}`, 'success');
+          log(`Part ${it.partIndex} published in YouTube Studio (${it.videoId}) [${formatItemVisibilityLabel(it)}]`, 'success');
         } catch (err) {
           it.status = 'failed';
           it.errorMsg = err.message;
@@ -4495,11 +5070,11 @@
 
       progTitle.textContent = '🎉 YouTube Studio Queue Complete!';
       progBar.style.width = '100%';
-      progSub.textContent = 'All selected Shorts uploaded & scheduled sequentially.';
-      log('All selected Shorts uploaded & scheduled to YouTube Studio!', 'success');
+      progSub.textContent = 'All selected videos uploaded & configured cleanly.';
+      log('All selected videos uploaded to YouTube Studio!', 'success');
     }
 
-    document.getElementById('btnOpenYoutubePublish').addEventListener('click', openYouTubePublisherFromResults);
+    document.getElementById('btnOpenYoutubePublish').addEventListener('click', () => openYouTubePublisherFromResults(6));
     document.getElementById('ytSaveKeysBtn').addEventListener('click', async () => {
       await fetch('/api/youtube/config', {
         method: 'POST',
@@ -4532,12 +5107,22 @@
       await fetch('/api/youtube/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       await refreshYouTubeStatus();
     });
+    document.querySelectorAll('#ytVideoTypeSeg .m3-segment-item').forEach(seg => {
+      seg.addEventListener('click', () => {
+        document.querySelectorAll('#ytVideoTypeSeg .m3-segment-item').forEach(s => s.classList.remove('selected'));
+        seg.classList.add('selected');
+        ytVideoType = seg.getAttribute('data-vtype') || 'auto';
+        renderYouTubeQueueList();
+        saveYouTubeQueueCheckpoint();
+      });
+    });
     document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(seg => {
       seg.addEventListener('click', () => {
         document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(s => s.classList.remove('selected'));
         seg.classList.add('selected');
-        ytPublishMode = seg.getAttribute('data-pmode');
-        document.getElementById('ytScheduleInputsWrap').style.display = (ytPublishMode === 'private') ? 'none' : 'grid';
+        ytPublishMode = seg.getAttribute('data-pmode') || 'interval';
+        const showSchedInputs = ytPublishMode === 'interval' || ytPublishMode === 'daily_slots';
+        document.getElementById('ytScheduleInputsWrap').style.display = showSchedInputs ? 'grid' : 'none';
         document.getElementById('ytIntervalCol').style.display = (ytPublishMode === 'interval') ? 'block' : 'none';
         document.getElementById('ytDailySlotsCol').style.display = (ytPublishMode === 'daily_slots') ? 'block' : 'none';
         recalcYouTubeScheduleSlots();

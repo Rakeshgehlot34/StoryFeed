@@ -111,6 +111,22 @@ class YouTubeCredentialsStore {
     return null;
   }
 
+  Future<({String geminiKey, String clientId, YouTubeChannelInfo? channel})>
+      loadSnapshot() async {
+    final g = await getGeminiApiKey();
+    final c = await getClientId();
+    final t = await readTokens();
+    return (geminiKey: g, clientId: c, channel: t?.toChannelInfo());
+  }
+
+  Future<void> saveAll({
+    required String clientId,
+    required String geminiKey,
+  }) async {
+    await saveClientId(clientId);
+    await saveGeminiApiKey(geminiKey);
+  }
+
   Future<void> saveTokens(YouTubeTokenRecord record) async {
     final f = await _tokenFile();
     await f.writeAsString(jsonEncode(record.toJson()), flush: true);

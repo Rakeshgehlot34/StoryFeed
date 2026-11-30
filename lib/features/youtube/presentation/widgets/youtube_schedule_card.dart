@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_tokens.dart';
+import '../../../../shared/widgets/section_card.dart';
 import '../../domain/models/youtube_publish_models.dart';
+import 'youtube_studio_options_panel.dart';
 
-/// Configuration card for AI SEO context and sequential YouTube scheduling cadence.
+/// Card for configuring series context, video format (Shorts vs Standard Video),
+/// publishing visibility/scheduling cadence, Studio defaults, and batch AI SEO.
 class YouTubeScheduleCard extends StatefulWidget {
   final ScheduleCadenceConfig cadence;
   final bool isGeneratingAi;
   final ValueChanged<ScheduleCadenceConfig> onCadenceChanged;
-  final VoidCallback onGenerateAi;
+  final VoidCallback onGenerateAiAll;
   final VoidCallback onApplySchedule;
 
   const YouTubeScheduleCard({
@@ -15,7 +19,7 @@ class YouTubeScheduleCard extends StatefulWidget {
     required this.cadence,
     required this.isGeneratingAi,
     required this.onCadenceChanged,
-    required this.onGenerateAi,
+    required this.onGenerateAiAll,
     required this.onApplySchedule,
   });
 
@@ -26,7 +30,6 @@ class YouTubeScheduleCard extends StatefulWidget {
 class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
   late final TextEditingController _seriesCtrl;
   late final TextEditingController _nicheCtrl;
-  late final TextEditingController _langCtrl;
   late final TextEditingController _intervalCtrl;
   late final TextEditingController _slotsCtrl;
 
@@ -35,9 +38,8 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     super.initState();
     _seriesCtrl = TextEditingController(text: widget.cadence.seriesTitle);
     _nicheCtrl = TextEditingController(text: widget.cadence.niche);
-    _langCtrl = TextEditingController(text: widget.cadence.language);
     _intervalCtrl = TextEditingController(
-      text: widget.cadence.intervalHours.toStringAsFixed(1),
+      text: widget.cadence.intervalHours.toString(),
     );
     _slotsCtrl = TextEditingController(
       text: widget.cadence.dailySlots.join(', '),
@@ -48,7 +50,7 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
   void didUpdateWidget(covariant YouTubeScheduleCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cadence.seriesTitle != widget.cadence.seriesTitle &&
-        _seriesCtrl.text.isEmpty) {
+        _seriesCtrl.text != widget.cadence.seriesTitle) {
       _seriesCtrl.text = widget.cadence.seriesTitle;
     }
   }
@@ -57,7 +59,6 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
   void dispose() {
     _seriesCtrl.dispose();
     _nicheCtrl.dispose();
-    _langCtrl.dispose();
     _intervalCtrl.dispose();
     _slotsCtrl.dispose();
     super.dispose();
@@ -67,8 +68,10 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     final now = DateTime.now();
     final pickedDate = await showDatePicker(
       context: context,
-      initialDate: widget.cadence.startLocal,
-      firstDate: now,
+      initialDate: widget.cadence.startLocal.isAfter(now)
+          ? widget.cadence.startLocal
+          : now,
+      firstDate: now.subtract(const Duration(days: 1)),
       lastDate: now.add(const Duration(days: 365)),
     );
     if (pickedDate == null || !context.mounted) return;
@@ -92,201 +95,200 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     final c = widget.cadence;
+    return SectionCard(
+      title: 'AI Reach SEO & Schedule Cadence',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSeriesAndNicheRow(c),
+          const SizedBox(height: AppTokens.spaceSm),
+          _buildFormatSelector(context, c),
+          const SizedBox(height: AppTokens.spaceSm),
+          _buildPublishModeChips(context, c),
+          if (c.publishMode.isScheduled) _buildScheduleTimingRow(context, c),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Auto-Create & Link Series Playlist'),
+            value: c.autoCreatePlaylist,
+            onChanged: (v) =>
+                widget.onCadenceChanged(c.copyWith(autoCreatePlaylist: v)),
+          ),
+          YouTubeStudioOptionsPanel(
+            cadence: c,
+            onCadenceChanged: widget.onCadenceChanged,
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          _buildActionButtons(),
+        ],
+      ),
+    );
+  }
 
-    return Card(
-      elevation: 0,
-      color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'AI Reach SEO & Schedule Cadence',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+  Widget _buildSeriesAndNicheRow(ScheduleCadenceConfig c) {
+    return Row(
+      children: [
+        Expanded(
+          flex: 3,
+          child: TextField(
+            controller: _seriesCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Series / Video Title',
+              isDense: true,
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _seriesCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Series / Movie Title',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (v) =>
-                  widget.onCadenceChanged(c.copyWith(seriesTitle: v)),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _nicheCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Niche',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) =>
-                        widget.onCadenceChanged(c.copyWith(niche: v)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _langCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Language',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) =>
-                        widget.onCadenceChanged(c.copyWith(language: v)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SegmentedButton<YouTubePublishMode>(
-              segments: const [
-                ButtonSegment(
-                  value: YouTubePublishMode.interval,
-                  label: Text('Interval'),
-                ),
-                ButtonSegment(
-                  value: YouTubePublishMode.dailySlots,
-                  label: Text('Daily Slots'),
-                ),
-                ButtonSegment(
-                  value: YouTubePublishMode.privateDraft,
-                  label: Text('Draft'),
-                ),
-              ],
-              selected: {c.publishMode},
-              onSelectionChanged: (sel) => widget.onCadenceChanged(
-                c.copyWith(publishMode: sel.first),
-              ),
-            ),
-            if (c.publishMode != YouTubePublishMode.privateDraft) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                      label: Text(
-                        '${c.startLocal.month}/${c.startLocal.day} ${c.startLocal.hour.toString().padLeft(2, '0')}:${c.startLocal.minute.toString().padLeft(2, '0')}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      onPressed: () => _pickStartDateTime(context),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (c.publishMode == YouTubePublishMode.interval)
-                    Expanded(
-                      child: TextField(
-                        controller: _intervalCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Gap (Hours)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (v) {
-                          final parsed = double.tryParse(v);
-                          if (parsed != null && parsed >= 0.25) {
-                            widget.onCadenceChanged(
-                              c.copyWith(intervalHours: parsed),
-                            );
-                          }
-                        },
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: TextField(
-                        controller: _slotsCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Slots (HH:MM, ...)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (v) {
-                          final list = v
-                              .split(',')
-                              .map((s) => s.trim())
-                              .where((s) => s.isNotEmpty)
-                              .toList();
-                          if (list.isNotEmpty) {
-                            widget.onCadenceChanged(
-                              c.copyWith(dailySlots: list),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 6),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Auto-Create & Link Series Playlist'),
-              value: c.createSeriesPlaylist,
-              onChanged: (v) =>
-                  widget.onCadenceChanged(c.copyWith(createSeriesPlaylist: v)),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Made for Kids (COPPA)'),
-              value: c.madeForKids,
-              onChanged: (v) =>
-                  widget.onCadenceChanged(c.copyWith(madeForKids: v)),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: widget.isGeneratingAi
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.auto_awesome, size: 16),
-                    label: Text(
-                      widget.isGeneratingAi
-                          ? 'Analyzing...'
-                          : 'Generate AI SEO',
-                    ),
-                    onPressed:
-                        widget.isGeneratingAi ? null : widget.onGenerateAi,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: widget.onApplySchedule,
-                  child: const Text('Apply Schedule'),
-                ),
-              ],
-            ),
-          ],
+            onChanged: (v) =>
+                widget.onCadenceChanged(c.copyWith(seriesTitle: v)),
+          ),
         ),
+        const SizedBox(width: AppTokens.spaceSm),
+        Expanded(
+          flex: 2,
+          child: TextField(
+            controller: _nicheCtrl,
+            decoration:
+                const InputDecoration(labelText: 'Niche', isDense: true),
+            onChanged: (v) => widget.onCadenceChanged(c.copyWith(niche: v)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFormatSelector(BuildContext context, ScheduleCadenceConfig c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Video Format', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: AppTokens.spaceXs),
+        SegmentedButton<YouTubeVideoFormat>(
+          segments: YouTubeVideoFormat.values
+              .map((f) => ButtonSegment(value: f, label: Text(f.label)))
+              .toList(),
+          selected: {c.videoFormat},
+          onSelectionChanged: (s) =>
+              widget.onCadenceChanged(c.copyWith(videoFormat: s.first)),
+        ),
+        const SizedBox(height: AppTokens.spaceXs),
+        Text(
+          'Auto detects vertical/square <=180s as #Shorts and landscape/longform as Standard Video.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPublishModeChips(BuildContext context, ScheduleCadenceConfig c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Publish Visibility & Schedule',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        const SizedBox(height: AppTokens.spaceXs),
+        Wrap(
+          spacing: AppTokens.spaceXs,
+          runSpacing: AppTokens.spaceXs,
+          children: YouTubePublishMode.values.map((m) {
+            return ChoiceChip(
+              label: Text(m.label),
+              selected: c.publishMode == m,
+              onSelected: (_) =>
+                  widget.onCadenceChanged(c.copyWith(publishMode: m)),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildScheduleTimingRow(
+    BuildContext context,
+    ScheduleCadenceConfig c,
+  ) {
+    final sl = c.startLocal;
+    final startLabel = '${sl.year}-${sl.month.toString().padLeft(2, '0')}-'
+        '${sl.day.toString().padLeft(2, '0')} '
+        '${sl.hour.toString().padLeft(2, '0')}:${sl.minute.toString().padLeft(2, '0')}';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: AppTokens.spaceSm),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _pickStartDateTime(context),
+              icon: const Icon(Icons.schedule_outlined, size: 18),
+              label: Text('Start: $startLabel'),
+            ),
+          ),
+          const SizedBox(width: AppTokens.spaceSm),
+          SizedBox(
+            width: 120,
+            child: c.publishMode == YouTubePublishMode.interval
+                ? TextField(
+                    controller: _intervalCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Gap Hrs',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      final hrs = double.tryParse(v);
+                      if (hrs != null && hrs > 0) {
+                        widget.onCadenceChanged(c.copyWith(intervalHours: hrs));
+                      }
+                    },
+                  )
+                : TextField(
+                    controller: _slotsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Daily HH:MM',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      final list = v
+                          .split(',')
+                          .map((e) => e.trim())
+                          .where((e) => e.isNotEmpty)
+                          .toList();
+                      widget.onCadenceChanged(c.copyWith(dailySlots: list));
+                    },
+                  ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildActionButtons() {
+    return Row(
+      children: [
+        Expanded(
+          child: FilledButton.icon(
+            onPressed: widget.isGeneratingAi ? null : widget.onGenerateAiAll,
+            icon: widget.isGeneratingAi
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.auto_awesome, size: 18),
+            label: Text(
+              widget.isGeneratingAi ? 'Analyzing...' : 'Generate AI SEO',
+            ),
+          ),
+        ),
+        const SizedBox(width: AppTokens.spaceSm),
+        OutlinedButton.icon(
+          onPressed: widget.onApplySchedule,
+          icon: const Icon(Icons.update, size: 18),
+          label: const Text('Apply'),
+        ),
+      ],
     );
   }
 }

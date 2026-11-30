@@ -1,19 +1,18 @@
 import 'models/youtube_publish_models.dart';
 
-/// Pure deterministic scheduler computing sequential future UTC ISO-8601 `publishAt`
-/// timestamps (`YYYY-MM-DDTHH:MM:SSZ`) for YouTube Data API v3 staggered Shorts drops.
+/// Computes future UTC ISO-8601 `publishAt` slots for staggered sequential publishing.
 class YouTubeScheduleCalculator {
   YouTubeScheduleCalculator._();
 
-  /// Computes [count] chronological future UTC ISO timestamps matching [config].
-  /// Returns empty strings when [config.publishMode] is [YouTubePublishMode.privateDraft].
+  /// Generates [count] strictly future UTC ISO-8601 timestamps matching [config].
+  /// Returns empty strings for immediate (`publicNow`, `unlistedNow`) or `privateDraft` modes.
   static List<String> computeTimestamps({
     required int count,
     required ScheduleCadenceConfig config,
     DateTime? nowUtcOverride,
   }) {
     if (count <= 0) return const [];
-    if (config.publishMode == YouTubePublishMode.privateDraft) {
+    if (!config.publishMode.isScheduled) {
       return List.filled(count, '');
     }
 
@@ -36,13 +35,10 @@ class YouTubeScheduleCalculator {
 
     final stepMinutes = (config.intervalHours * 60).round().clamp(15, 10080);
     final step = Duration(minutes: stepMinutes);
-    final results = <String>[];
-    var cursor = effectiveStartUtc;
-    for (int i = 0; i < count; i++) {
-      results.add(_formatUtcIso(cursor));
-      cursor = cursor.add(step);
-    }
-    return results;
+    return List.generate(
+      count,
+      (idx) => _formatUtcIso(effectiveStartUtc.add(step * idx)),
+    );
   }
 
   static List<String> _computeDailySlots({
@@ -58,26 +54,25 @@ class YouTubeScheduleCalculator {
         final hh = int.tryParse(m.group(1) ?? '');
         final mm = int.tryParse(m.group(2) ?? '');
         if (hh != null &&
-            mm != null &&
             hh >= 0 &&
             hh <= 23 &&
+            mm != null &&
             mm >= 0 &&
             mm <= 59) {
           parsed.add((hour: hh, minute: mm));
         }
       }
     }
-    parsed.sort(
-      (a, b) => a.hour != b.hour ? a.hour - b.hour : a.minute - b.minute,
-    );
     if (parsed.isEmpty) {
       parsed.addAll(const [(hour: 12, minute: 0), (hour: 18, minute: 0)]);
     }
+    parsed.sort(
+      (a, b) => a.hour != b.hour ? a.hour - b.hour : a.minute - b.minute,
+    );
 
     final startWall = effectiveStartUtc.add(localOffset);
     var dayWall = DateTime.utc(startWall.year, startWall.month, startWall.day);
     final results = <String>[];
-
     while (results.length < count) {
       for (final slot in parsed) {
         final candidateWall = DateTime.utc(
@@ -101,7 +96,7 @@ class YouTubeScheduleCalculator {
   static String _formatUtcIso(DateTime dt) {
     final u = dt.toUtc();
     String p2(int v) => v.toString().padLeft(2, '0');
-    return '${u.year.toString().padLeft(4, '0')}-${p2(u.month)}-${p2(u.day)}T'
-        '${p2(u.hour)}:${p2(u.minute)}:${p2(u.second)}Z';
+    return '${u.year.toString().padLeft(4, '0')}-${p2(u.month)}-${p2(u.day)}'
+        'T${p2(u.hour)}:${p2(u.minute)}:${p2(u.second)}Z';
   }
 }

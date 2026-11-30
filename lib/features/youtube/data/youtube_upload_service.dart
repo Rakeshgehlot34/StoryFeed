@@ -3,28 +3,29 @@ import 'dart:io';
 
 import '../../../core/errors/app_exception.dart';
 import '../domain/models/youtube_publish_models.dart';
-import '../domain/youtube_metadata_normalizer.dart';
+import '../domain/youtube_publish_payload_builder.dart';
 
-/// Result returned once a YouTube resumable upload completes cleanly.
+/// Result returned once a clip completes resumable upload to YouTube Studio.
 class YouTubeUploadResult {
   final String videoId;
   final String studioUrl;
-  final String watchUrl;
-  final String? publishAtUtc;
+  final String publishAtUtc;
+  final String playlistId;
+  final bool thumbnailUploaded;
 
   const YouTubeUploadResult({
     required this.videoId,
     required this.studioUrl,
-    required this.watchUrl,
-    this.publishAtUtc,
+    this.publishAtUtc = '',
+    this.playlistId = '',
+    this.thumbnailUploaded = false,
   });
 }
 
-/// Streams local MP4 clips to YouTube Data API v3 using official resumable chunked uploads
-/// (`uploadType=resumable`), never loading entire video files into RAM (Domain Invariant #7).
+/// Streams videos to YouTube Data API v3 (`videos.insert` + playlists) with full
+/// Studio privacy, scheduling, AI disclosure, paid promo, and language properties.
 class YouTubeUploadService {
-  static const int defaultChunkSizeBytes =
-      512 * 1024; // 512 KB streaming chunks
+  static const int defaultChunkSizeBytes = 4 * 1024 * 1024;
 
   final String apiBaseUrl;
   final String uploadUrl;
@@ -40,59 +41,56 @@ class YouTubeUploadService {
   Future<({String playlistId, String playlistUrl})> createPlaylist({
     required String accessToken,
     required String title,
-    required String description,
+    String description = '',
     String privacyStatus = 'public',
   }) async {
+    final uri = Uri.parse(
+      '$apiBaseUrl/playlists',
+    ).replace(queryParameters: {'part': 'snippet,status'});
     final client = HttpClient();
     try {
-      final req = await client.postUrl(
-        Uri.parse('$apiBaseUrl/playlists?part=snippet,status'),
-      );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
+      final req = await client.postUrl(uri);
+      req.headers.set('Authorization', 'Bearer $accessToken');
       req.headers.contentType = ContentType.json;
       req.write(
         jsonEncode({
-          'snippet': {
-            'title': title.length > 150 ? title.substring(0, 150) : title,
-            'description': description.length > 5000
-                ? description.substring(0, 5000)
-                : description,
-          },
+          'snippet': {'title': title.trim(), 'description': description.trim()},
           'status': {'privacyStatus': privacyStatus},
         }),
       );
-      final res = await req.close();
+      final res = await req.close().timeout(const Duration(seconds: 25));
       final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw YouTubePublishException(
-          'Failed to create series playlist: $body',
-          statusCode: res.statusCode,
+      final decoded = jsonDecode(body);
+      if (res.statusCode >= 200 && res.statusCode < 300 && decoded is Map) {
+        final pid = decoded['id'] as String? ?? '';
+        return (
+          playlistId: pid,
+          playlistUrl:
+              pid.isEmpty ? '' : 'https://www.youtube.com/playlist?list=$pid',
         );
       }
-      final decoded = jsonDecode(body);
-      final id = decoded is Map ? (decoded['id'] as String? ?? '') : '';
-      return (
-        playlistId: id,
-        playlistUrl:
-            id.isNotEmpty ? 'https://www.youtube.com/playlist?list=$id' : '',
+      throw YouTubePublishException(
+        'Could not create YouTube playlist (HTTP ${res.statusCode}): $body',
+        statusCode: res.statusCode,
       );
     } finally {
       client.close(force: true);
     }
   }
 
-  /// Appends an uploaded video into an existing series playlist in order.
+  /// Appends [videoId] into [playlistId] so series viewers advance automatically.
   Future<void> addVideoToPlaylist({
     required String accessToken,
     required String playlistId,
     required String videoId,
   }) async {
+    final uri = Uri.parse(
+      '$apiBaseUrl/playlistItems',
+    ).replace(queryParameters: {'part': 'snippet'});
     final client = HttpClient();
     try {
-      final req = await client.postUrl(
-        Uri.parse('$apiBaseUrl/playlistItems?part=snippet'),
-      );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
+      final req = await client.postUrl(uri);
+      req.headers.set('Authorization', 'Bearer $accessToken');
       req.headers.contentType = ContentType.json;
       req.write(
         jsonEncode({
@@ -102,11 +100,11 @@ class YouTubeUploadService {
           },
         }),
       );
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
+      final res = await req.close().timeout(const Duration(seconds: 25));
+      await res.drain<void>();
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw YouTubePublishException(
-          'Failed adding $videoId to playlist: $body',
+          'Failed adding video to playlist (HTTP ${res.statusCode}).',
           statusCode: res.statusCode,
         );
       }
@@ -115,113 +113,87 @@ class YouTubeUploadService {
     }
   }
 
-  /// Uploads and optionally schedules one Short clip cleanly via chunked streaming.
+  /// Uploads [item] via chunked resumable HTTP transfer supporting all Studio options.
   Future<YouTubeUploadResult> uploadClipResumable({
     required String accessToken,
     required YouTubePublishItem item,
     required ScheduleCadenceConfig cadence,
+    String playlistId = '',
     String playlistUrl = '',
     void Function(double progress)? onProgress,
   }) async {
     final file = File(item.clipPath);
     if (!await file.exists()) {
-      throw YouTubePublishException('Clip file not found: ${item.clipPath}');
+      throw YouTubePublishException('Video file not found: ${item.clipPath}');
     }
-    final fileSize = await file.length();
-    if (fileSize <= 0) {
-      throw YouTubePublishException('Clip file is empty: ${item.clipPath}');
+    final totalSize = await file.length();
+    if (totalSize <= 0) {
+      throw const YouTubePublishException('Cannot upload empty video file.');
     }
 
-    final normalized = YouTubeMetadataNormalizer.normalize(
-      rawTitle: item.title,
-      rawDescription: item.description,
-      rawTags: item.tags,
-      categoryId: item.categoryId,
-      seriesTitle: cadence.seriesTitle,
-      partIndex: item.partIndex,
-      totalParts: item.totalParts,
+    final built = YouTubePublishPayloadBuilder.buildVideoInsertPayload(
+      item: item,
+      cadence: cadence,
       playlistUrl: playlistUrl,
-    );
-
-    final isScheduled =
-        cadence.publishMode != YouTubePublishMode.privateDraft &&
-            item.publishAtUtc != null &&
-            item.publishAtUtc!.isNotEmpty;
-
-    final statusObj = <String, Object?>{
-      'privacyStatus': 'private',
-      'selfDeclaredMadeForKids': cadence.madeForKids,
-      if (isScheduled) 'publishAt': item.publishAtUtc,
-    };
-
-    final metaBody = utf8.encode(
-      jsonEncode({
-        'snippet': {
-          'title': normalized.title,
-          'description': normalized.description,
-          'tags': normalized.tags,
-          'categoryId': normalized.categoryId,
-          if (cadence.language.trim().isNotEmpty)
-            'defaultLanguage': cadence.language.trim(),
-        },
-        'status': statusObj,
-      }),
     );
 
     final sessionUri = await _initResumableSession(
       accessToken: accessToken,
-      fileSize: fileSize,
-      metadataBytes: metaBody,
+      totalSize: totalSize,
+      queryParams: built.queryParams,
+      metadata: built.resourceBody,
     );
 
     final videoId = await _streamChunksToSession(
       sessionUri: sessionUri,
-      accessToken: accessToken,
       file: file,
-      fileSize: fileSize,
+      totalSize: totalSize,
       onProgress: onProgress,
     );
 
+    if (playlistId.isNotEmpty) {
+      await addVideoToPlaylist(
+        accessToken: accessToken,
+        playlistId: playlistId,
+        videoId: videoId,
+      );
+    }
+
     return YouTubeUploadResult(
       videoId: videoId,
-      watchUrl: 'https://youtube.com/shorts/$videoId',
       studioUrl: 'https://studio.youtube.com/video/$videoId/edit',
-      publishAtUtc: isScheduled ? item.publishAtUtc : null,
+      publishAtUtc: built.effectivePublishAt,
+      playlistId: playlistId,
     );
   }
 
   Future<Uri> _initResumableSession({
     required String accessToken,
-    required int fileSize,
-    required List<int> metadataBytes,
+    required int totalSize,
+    required Map<String, String> queryParams,
+    required Map<String, Object?> metadata,
   }) async {
+    final uri = Uri.parse(uploadUrl).replace(queryParameters: queryParams);
+    final payloadBytes = utf8.encode(jsonEncode(metadata));
     final client = HttpClient();
     try {
-      final req = await client.postUrl(
-        Uri.parse('$uploadUrl?uploadType=resumable&part=snippet,status'),
-      );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
-      req.headers.contentType = ContentType.json;
-      req.headers.set('X-Upload-Content-Length', fileSize.toString());
+      final req = await client.postUrl(uri);
+      req.headers.set('Authorization', 'Bearer $accessToken');
+      req.headers.set('Content-Type', 'application/json; charset=UTF-8');
+      req.headers.set('X-Upload-Content-Length', totalSize.toString());
       req.headers.set('X-Upload-Content-Type', 'video/mp4');
-      req.headers.contentLength = metadataBytes.length;
-      req.add(metadataBytes);
-
-      final res = await req.close();
-      final errBody = await res.transform(utf8.decoder).join();
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw YouTubePublishException(
-          'Upload initiation failed: $errBody',
-          statusCode: res.statusCode,
-        );
+      req.headers.set('Content-Length', payloadBytes.length.toString());
+      req.add(payloadBytes);
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      final body = await res.transform(utf8.decoder).join();
+      final location = res.headers.value('location');
+      if (res.statusCode >= 200 && res.statusCode < 300 && location != null) {
+        return Uri.parse(location);
       }
-      final location = res.headers.value(HttpHeaders.locationHeader);
-      if (location == null || location.isEmpty) {
-        throw const YouTubePublishException(
-          'YouTube upload init did not return resumable Location header.',
-        );
-      }
-      return Uri.parse(location);
+      throw YouTubePublishException(
+        'Could not start resumable upload (HTTP ${res.statusCode}): $body',
+        statusCode: res.statusCode,
+      );
     } finally {
       client.close(force: true);
     }
@@ -229,67 +201,52 @@ class YouTubeUploadService {
 
   Future<String> _streamChunksToSession({
     required Uri sessionUri,
-    required String accessToken,
     required File file,
-    required int fileSize,
+    required int totalSize,
     void Function(double progress)? onProgress,
   }) async {
-    final raf = await file.open(mode: FileMode.read);
+    final raf = await file.open();
     final client = HttpClient();
-    var offset = 0;
-
     try {
-      while (offset < fileSize) {
-        await raf.setPosition(offset);
-        final toRead = (fileSize - offset) > chunkSizeBytes
-            ? chunkSizeBytes
-            : (fileSize - offset);
-        final chunk = await raf.read(toRead);
-        if (chunk.isEmpty) break;
+      var offset = 0;
+      while (offset < totalSize) {
+        final remaining = totalSize - offset;
+        final chunkLen =
+            remaining < chunkSizeBytes ? remaining : chunkSizeBytes;
+        final chunk = await raf.read(chunkLen);
         final endByte = offset + chunk.length - 1;
 
         final req = await client.putUrl(sessionUri);
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
-        req.headers.set(HttpHeaders.contentTypeHeader, 'video/mp4');
-        req.headers.contentLength = chunk.length;
-        req.headers.set(
-          HttpHeaders.contentRangeHeader,
-          'bytes $offset-$endByte/$fileSize',
-        );
+        req.headers.set('Content-Type', 'video/mp4');
+        req.headers.set('Content-Length', chunk.length.toString());
+        req.headers.set('Content-Range', 'bytes $offset-$endByte/$totalSize');
         req.add(chunk);
-
-        final res = await req.close();
+        final res = await req.close().timeout(const Duration(minutes: 4));
         final body = await res.transform(utf8.decoder).join();
 
-        if (res.statusCode == 200 || res.statusCode == 201) {
-          onProgress?.call(1.0);
-          final decoded = jsonDecode(body);
-          final id = decoded is Map ? (decoded['id'] as String? ?? '') : '';
-          if (id.isEmpty) {
-            throw const YouTubePublishException(
-              'YouTube upload finished without returning video ID.',
-            );
-          }
-          return id;
-        }
         if (res.statusCode == 308) {
-          final rangeHdr = res.headers.value('range');
-          if (rangeHdr != null && rangeHdr.contains('-')) {
-            final parsedEnd = int.tryParse(rangeHdr.split('-').last);
-            offset = parsedEnd != null ? parsedEnd + 1 : endByte + 1;
-          } else {
-            offset = endByte + 1;
-          }
-          onProgress?.call((offset / fileSize).clamp(0.0, 0.99));
+          offset += chunk.length;
+          onProgress?.call((offset / totalSize).clamp(0.0, 0.99));
           continue;
         }
+        if (res.statusCode == 200 || res.statusCode == 201) {
+          final decoded = jsonDecode(body);
+          final vid = decoded is Map ? decoded['id'] as String? : null;
+          if (vid == null || vid.isEmpty) {
+            throw const YouTubePublishException(
+              'Upload succeeded without video ID.',
+            );
+          }
+          onProgress?.call(1.0);
+          return vid;
+        }
         throw YouTubePublishException(
-          'Chunk upload failed: $body',
+          'Upload interrupted at byte $offset (HTTP ${res.statusCode}): $body',
           statusCode: res.statusCode,
         );
       }
       throw const YouTubePublishException(
-        'Upload stream ended before server acknowledged completion.',
+        'Resumable upload ended without response.',
       );
     } finally {
       await raf.close();

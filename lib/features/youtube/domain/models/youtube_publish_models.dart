@@ -1,26 +1,10 @@
-/// Cadence strategy used to assign `publishAt` timestamps sequentially.
-enum YouTubePublishMode {
-  interval,
-  dailySlots,
-  privateDraft;
+import 'youtube_publish_enums.dart';
 
-  String get label => switch (this) {
-        YouTubePublishMode.interval => 'Every N Hours',
-        YouTubePublishMode.dailySlots => 'Daily Time Slots',
-        YouTubePublishMode.privateDraft => 'Private Draft',
-      };
-}
+export 'youtube_item_patch.dart';
+export 'youtube_publish_enums.dart';
+export 'youtube_publish_item.dart';
 
-/// Lifecycle state for each clip inside the YouTube upload queue.
-enum YouTubeItemStatus {
-  pending,
-  aiReady,
-  uploading,
-  published,
-  failed,
-}
-
-/// Connected YouTube channel identity derived from OAuth tokens.
+/// Connected YouTube creator channel summary retrieved after Google OAuth.
 class YouTubeChannelInfo {
   final String channelId;
   final String channelTitle;
@@ -31,15 +15,33 @@ class YouTubeChannelInfo {
     required this.channelTitle,
     this.connectedAt = '',
   });
+
+  Map<String, Object?> toJson() => {
+        'channelId': channelId,
+        'channelTitle': channelTitle,
+        'connectedAt': connectedAt,
+      };
+
+  factory YouTubeChannelInfo.fromJson(Map<String, Object?> json) =>
+      YouTubeChannelInfo(
+        channelId: json['channelId'] as String? ?? '',
+        channelTitle: json['channelTitle'] as String? ?? 'Connected Channel',
+        connectedAt: json['connectedAt'] as String? ?? '',
+      );
 }
 
-/// Normalized AI/fallback SEO metadata returned for a single clip.
+/// AI-generated or normalized YouTube SEO metadata + Studio disclosures for a clip.
 class YouTubeMetadataResult {
   final String title;
   final String description;
   final List<String> tags;
   final String categoryId;
-  final String source; // 'gemini' | 'offline_fallback' | 'template'
+  final String defaultLanguage;
+  final String defaultAudioLanguage;
+  final String pinnedComment;
+  final bool containsSyntheticMedia;
+  final bool isShort;
+  final String source;
   final String? note;
 
   const YouTubeMetadataResult({
@@ -47,33 +49,58 @@ class YouTubeMetadataResult {
     required this.description,
     required this.tags,
     required this.categoryId,
-    this.source = 'template',
+    this.defaultLanguage = '',
+    this.defaultAudioLanguage = '',
+    this.pinnedComment = '',
+    this.containsSyntheticMedia = false,
+    this.isShort = true,
+    required this.source,
     this.note,
   });
 }
 
-/// User-configured context and scheduling parameters for a series upload queue.
+/// Global series SEO context, Studio defaults, and staggered scheduling cadence.
 class ScheduleCadenceConfig {
   final YouTubePublishMode publishMode;
   final DateTime startLocal;
   final double intervalHours;
   final List<String> dailySlots;
-  final bool createSeriesPlaylist;
-  final bool madeForKids;
-  final String seriesTitle;
   final String niche;
   final String language;
+  final bool autoCreatePlaylist;
+  final bool madeForKids;
+  final String seriesTitle;
+  final YouTubeVideoFormat videoFormat;
+  final String defaultCategoryId;
+  final String defaultAudioLanguage;
+  final bool containsSyntheticMedia;
+  final bool hasPaidPromotion;
+  final bool embeddable;
+  final bool publicStatsViewable;
+  final bool notifySubscribers;
+  final YouTubeLicenseType licenseType;
+  final String recordingDate;
 
   const ScheduleCadenceConfig({
     this.publishMode = YouTubePublishMode.interval,
     required this.startLocal,
     this.intervalHours = 4.0,
     this.dailySlots = const ['12:00', '18:00', '21:00'],
-    this.createSeriesPlaylist = true,
-    this.madeForKids = false,
-    this.seriesTitle = 'ShortsSeries',
     this.niche = 'Entertainment',
-    this.language = 'English',
+    this.language = 'en',
+    this.autoCreatePlaylist = true,
+    this.madeForKids = false,
+    this.seriesTitle = '',
+    this.videoFormat = YouTubeVideoFormat.auto,
+    this.defaultCategoryId = '24',
+    this.defaultAudioLanguage = 'en',
+    this.containsSyntheticMedia = false,
+    this.hasPaidPromotion = false,
+    this.embeddable = true,
+    this.publicStatsViewable = true,
+    this.notifySubscribers = true,
+    this.licenseType = YouTubeLicenseType.youtube,
+    this.recordingDate = '',
   });
 
   ScheduleCadenceConfig copyWith({
@@ -81,149 +108,43 @@ class ScheduleCadenceConfig {
     DateTime? startLocal,
     double? intervalHours,
     List<String>? dailySlots,
-    bool? createSeriesPlaylist,
-    bool? madeForKids,
-    String? seriesTitle,
     String? niche,
     String? language,
+    bool? autoCreatePlaylist,
+    bool? madeForKids,
+    String? seriesTitle,
+    YouTubeVideoFormat? videoFormat,
+    String? defaultCategoryId,
+    String? defaultAudioLanguage,
+    bool? containsSyntheticMedia,
+    bool? hasPaidPromotion,
+    bool? embeddable,
+    bool? publicStatsViewable,
+    bool? notifySubscribers,
+    YouTubeLicenseType? licenseType,
+    String? recordingDate,
   }) {
     return ScheduleCadenceConfig(
       publishMode: publishMode ?? this.publishMode,
       startLocal: startLocal ?? this.startLocal,
       intervalHours: intervalHours ?? this.intervalHours,
       dailySlots: dailySlots ?? this.dailySlots,
-      createSeriesPlaylist: createSeriesPlaylist ?? this.createSeriesPlaylist,
-      madeForKids: madeForKids ?? this.madeForKids,
-      seriesTitle: seriesTitle ?? this.seriesTitle,
       niche: niche ?? this.niche,
       language: language ?? this.language,
-    );
-  }
-}
-
-/// Queue item tracking per-clip AI SEO metadata, scheduled publish time, and upload state.
-class YouTubePublishItem {
-  final int partIndex;
-  final int totalParts;
-  final String clipPath;
-  final String clipName;
-  final double durationSeconds;
-  final String? overlayLabel;
-  final bool selected;
-  final YouTubeItemStatus status;
-  final String title;
-  final String description;
-  final List<String> tags;
-  final String categoryId;
-  final String? publishAtUtc;
-  final String? videoId;
-  final String? studioUrl;
-  final String? errorMessage;
-  final String aiSource;
-
-  const YouTubePublishItem({
-    required this.partIndex,
-    required this.totalParts,
-    required this.clipPath,
-    required this.clipName,
-    required this.durationSeconds,
-    this.overlayLabel,
-    this.selected = true,
-    this.status = YouTubeItemStatus.pending,
-    required this.title,
-    required this.description,
-    this.tags = const [],
-    this.categoryId = '24',
-    this.publishAtUtc,
-    this.videoId,
-    this.studioUrl,
-    this.errorMessage,
-    this.aiSource = 'template',
-  });
-
-  YouTubePublishItem copyWith({
-    bool? selected,
-    YouTubeItemStatus? status,
-    String? title,
-    String? description,
-    List<String>? tags,
-    String? categoryId,
-    String? publishAtUtc,
-    bool clearPublishAt = false,
-    String? videoId,
-    String? studioUrl,
-    String? errorMessage,
-    bool clearError = false,
-    String? aiSource,
-  }) {
-    return YouTubePublishItem(
-      partIndex: partIndex,
-      totalParts: totalParts,
-      clipPath: clipPath,
-      clipName: clipName,
-      durationSeconds: durationSeconds,
-      overlayLabel: overlayLabel,
-      selected: selected ?? this.selected,
-      status: status ?? this.status,
-      title: title ?? this.title,
-      description: description ?? this.description,
-      tags: tags ?? this.tags,
-      categoryId: categoryId ?? this.categoryId,
-      publishAtUtc: clearPublishAt ? null : (publishAtUtc ?? this.publishAtUtc),
-      videoId: videoId ?? this.videoId,
-      studioUrl: studioUrl ?? this.studioUrl,
-      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-      aiSource: aiSource ?? this.aiSource,
-    );
-  }
-
-  Map<String, Object?> toJson() => {
-        'partIndex': partIndex,
-        'totalParts': totalParts,
-        'clipPath': clipPath,
-        'clipName': clipName,
-        'durationSeconds': durationSeconds,
-        'overlayLabel': overlayLabel,
-        'selected': selected,
-        'status': status.name,
-        'title': title,
-        'description': description,
-        'tags': tags,
-        'categoryId': categoryId,
-        'publishAtUtc': publishAtUtc,
-        'videoId': videoId,
-        'studioUrl': studioUrl,
-        'errorMessage': errorMessage,
-        'aiSource': aiSource,
-      };
-
-  factory YouTubePublishItem.fromJson(Map<String, Object?> json) {
-    final rawTags = json['tags'];
-    final tagsList = rawTags is List
-        ? rawTags.map((e) => e.toString()).toList()
-        : const <String>[];
-    final status = YouTubeItemStatus.values.firstWhere(
-      (e) => e.name == json['status'],
-      orElse: () => YouTubeItemStatus.pending,
-    );
-    return YouTubePublishItem(
-      partIndex: (json['partIndex'] as num?)?.toInt() ?? 1,
-      totalParts: (json['totalParts'] as num?)?.toInt() ?? 1,
-      clipPath: json['clipPath'] as String? ?? '',
-      clipName: json['clipName'] as String? ?? 'clip.mp4',
-      durationSeconds: (json['durationSeconds'] as num?)?.toDouble() ?? 0.0,
-      overlayLabel: json['overlayLabel'] as String?,
-      selected: json['selected'] as bool? ?? true,
-      status: status,
-      title: json['title'] as String? ?? '',
-      description: json['description'] as String? ?? '',
-      tags: tagsList,
-      categoryId: json['categoryId'] as String? ?? '24',
-      publishAtUtc: json['publishAtUtc'] as String?,
-      videoId: json['videoId'] as String?,
-      studioUrl: json['studioUrl'] as String?,
-      errorMessage: json['errorMessage'] as String?,
-      aiSource: json['aiSource'] as String? ?? 'template',
+      autoCreatePlaylist: autoCreatePlaylist ?? this.autoCreatePlaylist,
+      madeForKids: madeForKids ?? this.madeForKids,
+      seriesTitle: seriesTitle ?? this.seriesTitle,
+      videoFormat: videoFormat ?? this.videoFormat,
+      defaultCategoryId: defaultCategoryId ?? this.defaultCategoryId,
+      defaultAudioLanguage: defaultAudioLanguage ?? this.defaultAudioLanguage,
+      containsSyntheticMedia:
+          containsSyntheticMedia ?? this.containsSyntheticMedia,
+      hasPaidPromotion: hasPaidPromotion ?? this.hasPaidPromotion,
+      embeddable: embeddable ?? this.embeddable,
+      publicStatsViewable: publicStatsViewable ?? this.publicStatsViewable,
+      notifySubscribers: notifySubscribers ?? this.notifySubscribers,
+      licenseType: licenseType ?? this.licenseType,
+      recordingDate: recordingDate ?? this.recordingDate,
     );
   }
 }

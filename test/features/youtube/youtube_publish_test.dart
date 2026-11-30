@@ -9,9 +9,11 @@ import 'package:shorts_splitter/features/output/domain/models/exported_clip.dart
 import 'package:shorts_splitter/features/youtube/data/gemini_metadata_service.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_credentials_store.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_oauth_service.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_thumbnail_service.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_upload_service.dart';
 import 'package:shorts_splitter/features/youtube/domain/models/youtube_publish_models.dart';
 import 'package:shorts_splitter/features/youtube/domain/youtube_metadata_normalizer.dart';
+import 'package:shorts_splitter/features/youtube/domain/youtube_publish_payload_builder.dart';
 import 'package:shorts_splitter/features/youtube/domain/youtube_schedule_calculator.dart';
 import 'package:shorts_splitter/features/youtube/presentation/screens/youtube_publish_screen.dart';
 import '../../fakes/fake_video_processor.dart';
@@ -412,6 +414,12 @@ void main() {
 
       expect(find.text('YouTube & AI Publish'), findsOneWidget);
       expect(find.text('YouTube Studio & Gemini AI'), findsOneWidget);
+      expect(find.text('Standard Video'), findsOneWidget);
+      expect(find.text('Public Now'), findsOneWidget);
+      expect(
+        find.text('YouTube Studio Options (Category, AI, License)'),
+        findsOneWidget,
+      );
 
       final queueHeaderFinder = find.text(
         'Publish Queue (2 clips • 0 scheduled)',
@@ -432,9 +440,177 @@ void main() {
       await tester.tap(editBtn);
       await tester.pumpAndSettle();
       expect(find.text('Part 1 Metadata'), findsOneWidget);
+      expect(find.text('Regen AI'), findsOneWidget);
+      expect(find.text('Pick Image'), findsOneWidget);
+      expect(
+        find.text('Advanced Studio Options & Disclosures'),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
     });
+
+    test(
+      'Standard video format omits #Shorts and immediate modes skip schedule timestamps',
+      () {
+        expect(
+          YouTubeMetadataNormalizer.resolveIsShort(
+            YouTubeVideoFormat.auto,
+            durationSeconds: 45,
+            width: 1920,
+            height: 1080,
+          ),
+          isFalse,
+        );
+        final res = YouTubeMetadataNormalizer.normalize(
+          rawTitle: 'Deep Architecture Tutorial',
+          rawDescription: 'Full end to end guide.',
+          rawTags: const ['flutter', 'tutorial'],
+          categoryId: '28',
+          seriesTitle: 'FlutterCourse',
+          partIndex: 1,
+          totalParts: 1,
+          isShort: false,
+          defaultLanguage: 'en',
+          defaultAudioLanguage: 'hi',
+          pinnedComment: 'Download source code from GitHub!',
+          containsSyntheticMedia: true,
+        );
+        expect(res.isShort, isFalse);
+        expect(res.title.contains('#Shorts'), isFalse);
+        expect(res.description.contains('#Shorts'), isFalse);
+        expect(res.defaultAudioLanguage, equals('hi'));
+        expect(res.containsSyntheticMedia, isTrue);
+
+        for (final mode in [
+          YouTubePublishMode.publicNow,
+          YouTubePublishMode.unlistedNow,
+          YouTubePublishMode.privateDraft,
+        ]) {
+          final slots = YouTubeScheduleCalculator.computeTimestamps(
+            count: 2,
+            config: ScheduleCadenceConfig(
+              publishMode: mode,
+              startLocal: DateTime.utc(2026, 12, 1, 10, 0),
+            ),
+          );
+          expect(slots, equals(const ['', '']));
+        }
+      },
+    );
+
+    test(
+      'YouTubePublishPayloadBuilder maps all official Studio API fields accurately',
+      () {
+        final cadence = ScheduleCadenceConfig(
+          publishMode: YouTubePublishMode.publicNow,
+          startLocal: DateTime.utc(2026, 12, 1, 12, 0),
+          seriesTitle: 'TechTalk',
+          videoFormat: YouTubeVideoFormat.standardVideo,
+          defaultCategoryId: '28',
+          language: 'en',
+          defaultAudioLanguage: 'ta',
+          licenseType: YouTubeLicenseType.creativeCommon,
+          containsSyntheticMedia: true,
+          hasPaidPromotion: true,
+          embeddable: false,
+          publicStatsViewable: false,
+          notifySubscribers: false,
+          recordingDate: '2026-11-29',
+        );
+        const item = YouTubePublishItem(
+          partIndex: 1,
+          totalParts: 1,
+          clipPath: '/tmp/v.mp4',
+          clipName: 'v.mp4',
+          durationSeconds: 240,
+          width: 1920,
+          height: 1080,
+          title: 'Clean Architecture Deep Dive',
+          description: 'Walkthrough of all layers',
+          tags: ['dart', 'architecture'],
+          categoryId: '28',
+        );
+
+        final built = YouTubePublishPayloadBuilder.buildVideoInsertPayload(
+          item: item,
+          cadence: cadence,
+        );
+        expect(
+          built.queryParams['part'],
+          equals('snippet,status,recordingDetails,paidProductPlacementDetails'),
+        );
+        expect(built.queryParams['notifySubscribers'], equals('false'));
+        final snippet =
+            built.resourceBody['snippet'] as Map<String, Object?>? ?? const {};
+        final status =
+            built.resourceBody['status'] as Map<String, Object?>? ?? const {};
+        final recDetails =
+            built.resourceBody['recordingDetails'] as Map<String, Object?>? ??
+                const {};
+        final promo = built.resourceBody['paidProductPlacementDetails']
+                as Map<String, Object?>? ??
+            const {};
+        expect(snippet['defaultAudioLanguage'], equals('ta'));
+        expect(status['privacyStatus'], equals('public'));
+        expect(status.containsKey('publishAt'), isFalse);
+        expect(status['containsSyntheticMedia'], isTrue);
+        expect(status['license'], equals('creativeCommon'));
+        expect(status['embeddable'], isFalse);
+        expect(status['publicStatsViewable'], isFalse);
+        expect(recDetails['recordingDate'], equals('2026-11-29T00:00:00Z'));
+        expect(promo['hasPaidProductPlacement'], isTrue);
+      },
+    );
+
+    test(
+      'YouTubeThumbnailService uploads JPEG bytes to thumbnails.set endpoint',
+      () async {
+        final tmpDir = await Directory.systemTemp.createTemp('yt_thumb_test_');
+        final thumbFile = File('${tmpDir.path}/cover.jpg');
+        await thumbFile
+            .writeAsBytes(const [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+
+        String? seenQuery;
+        String? seenAuth;
+        String? seenContentType;
+        int seenBytes = 0;
+
+        final mockYt = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        mockYt.listen((req) async {
+          seenQuery = req.uri.query;
+          seenAuth = req.headers.value('authorization');
+          seenContentType = req.headers.value('content-type');
+          final body = await req.fold<List<int>>([], (a, b) => a..addAll(b));
+          seenBytes = body.length;
+          req.response
+            ..statusCode = 200
+            ..write('{"items":[]}');
+          await req.response.close();
+        });
+
+        try {
+          final svc = YouTubeThumbnailService(
+            thumbnailUploadUrl:
+                'http://127.0.0.1:${mockYt.port}/upload/youtube/v3/thumbnails/set',
+          );
+          final ok = await svc.uploadCustomThumbnail(
+            accessToken: 'tok_abc',
+            videoId: 'vid_xyz',
+            thumbnailPath: thumbFile.path,
+          );
+          expect(ok, isTrue);
+          expect(seenQuery, contains('videoId=vid_xyz'));
+          expect(seenQuery, contains('uploadType=media'));
+          expect(seenAuth, equals('Bearer tok_abc'));
+          expect(seenContentType, equals('image/jpeg'));
+          expect(seenBytes, equals(8));
+        } finally {
+          await mockYt.close(force: true);
+          await tmpDir.delete(recursive: true);
+        }
+      },
+    );
   });
 }

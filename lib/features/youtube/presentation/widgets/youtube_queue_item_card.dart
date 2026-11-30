@@ -1,63 +1,92 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_tokens.dart';
 import '../../domain/models/youtube_publish_models.dart';
 
-/// Card representing one Short inside the editable YouTube publishing queue.
+/// Queue list card showing clip part, SHORT/VIDEO format badge, schedule time,
+/// thumbnail/AI-disclosure indicators, upload status pill, and quick edit button.
 class YouTubeQueueItemCard extends StatelessWidget {
   final YouTubePublishItem item;
+  final ScheduleCadenceConfig cadence;
   final ValueChanged<bool> onToggle;
   final VoidCallback onEdit;
 
   const YouTubeQueueItemCard({
     super.key,
     required this.item,
+    required this.cadence,
     required this.onToggle,
     required this.onEdit,
   });
 
+  String _formatVisibility() {
+    final effMode = item.effectivePublishMode(cadence);
+    if (effMode == YouTubePublishMode.publicNow) return 'Public Now';
+    if (effMode == YouTubePublishMode.unlistedNow) return 'Unlisted Now';
+    if (effMode == YouTubePublishMode.privateDraft ||
+        item.publishAtUtc.isEmpty) {
+      return 'Private Draft';
+    }
+    final dt = DateTime.tryParse(item.publishAtUtc)?.toLocal();
+    if (dt == null) return item.publishAtUtc;
+    return '${dt.month}/${dt.day} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  ({Color bg, Color fg, String label}) _statusColors(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return switch (item.status) {
+      YouTubeItemStatus.pending => (
+          bg: cs.surfaceContainerHighest,
+          fg: cs.onSurfaceVariant,
+          label: 'PENDING',
+        ),
+      YouTubeItemStatus.aiReady => (
+          bg: cs.tertiaryContainer,
+          fg: cs.onTertiaryContainer,
+          label: item.aiSource == 'gemini' ? 'GEMINI AI' : 'SEO READY',
+        ),
+      YouTubeItemStatus.uploading => (
+          bg: cs.primaryContainer,
+          fg: cs.onPrimaryContainer,
+          label: 'UPLOADING',
+        ),
+      YouTubeItemStatus.published => (
+          bg: Colors.green.withValues(alpha: 0.2),
+          fg: Colors.greenAccent,
+          label: item.publishAtUtc.isEmpty ? 'UPLOADED' : 'SCHEDULED',
+        ),
+      YouTubeItemStatus.failed => (
+          bg: cs.errorContainer,
+          fg: cs.onErrorContainer,
+          label: 'FAILED',
+        ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isFailed = item.status == YouTubeItemStatus.failed;
-    final isPublished = item.status == YouTubeItemStatus.published;
-
-    final badgeColor = switch (item.status) {
-      YouTubeItemStatus.published => Colors.green,
-      YouTubeItemStatus.failed => cs.error,
-      YouTubeItemStatus.uploading => cs.primary,
-      YouTubeItemStatus.aiReady => Colors.deepPurpleAccent,
-      YouTubeItemStatus.pending => cs.onSurfaceVariant,
-    };
-    final badgeLabel = switch (item.status) {
-      YouTubeItemStatus.published =>
-        item.publishAtUtc != null ? 'SCHEDULED' : 'UPLOADED',
-      YouTubeItemStatus.failed => 'FAILED',
-      YouTubeItemStatus.uploading => 'UPLOADING',
-      YouTubeItemStatus.aiReady =>
-        item.aiSource == 'gemini' ? 'GEMINI AI' : 'SEO READY',
-      YouTubeItemStatus.pending => 'PENDING',
-    };
+    final cs = Theme.of(context).colorScheme;
+    final badge = _statusColors(context);
+    final fmtLabel = item.resolveIsShort(cadence) ? 'SHORT' : 'VIDEO';
+    final thumbNote = item.customThumbnailPath.isNotEmpty ? ' • Thumb' : '';
+    final aiNote = item.effectiveSyntheticMedia(cadence) ? ' • AI-Disc' : '';
 
     return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 8),
-      color: isFailed ? cs.errorContainer.withValues(alpha: 0.16) : cs.surface,
+      margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
         side: BorderSide(
-          color: isFailed
+          color: item.status == YouTubeItemStatus.failed
               ? cs.error
-              : isPublished
-                  ? Colors.green.withValues(alpha: 0.6)
-                  : item.selected
-                      ? cs.primary.withValues(alpha: 0.5)
-                      : cs.outlineVariant.withValues(alpha: 0.4),
-          width: (isFailed || isPublished || item.selected) ? 1.4 : 1.0,
+              : (item.selected ? cs.primary : cs.outlineVariant),
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.spaceSm,
+          vertical: AppTokens.spaceXs,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -65,7 +94,7 @@ class YouTubeQueueItemCard extends StatelessWidget {
               children: [
                 Checkbox(
                   value: item.selected,
-                  onChanged: isPublished ? null : (v) => onToggle(v ?? false),
+                  onChanged: (val) => onToggle(val ?? false),
                 ),
                 Expanded(
                   child: Column(
@@ -75,57 +104,52 @@ class YouTubeQueueItemCard extends StatelessWidget {
                         'Part ${item.partIndex}: ${item.title}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${_formatSlot(item.publishAtUtc)} • ${item.tags.length} tags',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
+                        '[$fmtLabel] ${_formatVisibility()} • ${item.tags.length} tags$thumbNote$aiNote',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    badgeLabel,
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: badge.bg,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  ),
+                  child: Text(
+                    badge.label,
                     style: TextStyle(
+                      color: badge.fg,
                       fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: badgeColor,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Edit Title, Description & Tags',
-                  icon: const Icon(Icons.edit_outlined, size: 19),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  tooltip: 'Edit Clip Studio Metadata',
                   onPressed: onEdit,
                 ),
               ],
             ),
-            if (item.errorMessage != null && item.errorMessage!.isNotEmpty)
+            if (item.errorMessage.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(left: 12, top: 4),
+                padding: const EdgeInsets.only(left: 44, bottom: 4),
                 child: Text(
-                  item.errorMessage!,
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
+                  'Issue: ${item.errorMessage}',
+                  style: TextStyle(color: cs.error, fontSize: 11),
                 ),
               ),
           ],
         ),
       ),
     );
-  }
-
-  String _formatSlot(String? isoUtc) {
-    if (isoUtc == null || isoUtc.isEmpty) return 'Private Draft';
-    final parsed = DateTime.tryParse(isoUtc)?.toLocal();
-    if (parsed == null) return isoUtc;
-    return '${parsed.month}/${parsed.day} ${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
   }
 }

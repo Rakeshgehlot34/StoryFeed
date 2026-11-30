@@ -30,14 +30,19 @@ if _THIS_DIR not in sys.path:
 
 from youtube_ai_service import (  # noqa: E402
     CATEGORY_CHOICES,
+    LANGUAGE_CHOICES,
     YOUTUBE_API_BASE,
+    YOUTUBE_THUMBNAIL_URL,
     YOUTUBE_UPLOAD_URL,
     YouTubeAiConfigStore,
     add_video_to_playlist,
     compute_schedule_timestamps,
     create_youtube_playlist,
+    extract_auto_thumbnail,
     generate_ai_metadata_for_clip,
     normalize_youtube_metadata,
+    resolve_is_short,
+    upload_custom_thumbnail,
     upload_video_resumable,
 )
 
@@ -47,10 +52,12 @@ PROJECT_DIR = BASE_DIR.parent.parent
 UPLOADS_DIR = BASE_DIR / "uploads"
 OUTPUTS_DIR = BASE_DIR / "outputs"
 SAMPLES_DIR = BASE_DIR / "samples"
+THUMBS_DIR = BASE_DIR / "temp" / "thumbs"
 
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+THUMBS_DIR.mkdir(parents=True, exist_ok=True)
 YT_AI_STORE = YouTubeAiConfigStore(BASE_DIR)
 
 # Asynchronous FFmpeg export job registry (eliminates long idle HTTP connections)
@@ -1016,6 +1023,18 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_youtube_oauth_callback(url)
             return
 
+        if path == "/api/youtube/thumb":
+            query = urllib.parse.parse_qs(url.query)
+            fname = os.path.basename((query.get("name", [""])[0] or "").strip())
+            if fname:
+                tp = THUMBS_DIR / fname
+                if tp.exists() and tp.is_file():
+                    mime = "image/png" if tp.suffix.lower() == ".png" else "image/jpeg"
+                    self.send_file(tp, mime)
+                    return
+            self.send_error(404, "Thumbnail not found")
+            return
+
         if path.startswith("/api/job/"):
             job_id = path[len("/api/job/"):]
             self.handle_job_status(job_id)
@@ -1109,6 +1128,14 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/youtube/publish_single_start":
             self.handle_youtube_publish_single_start()
+            return
+
+        if path == "/api/youtube/extract_thumbnail":
+            self.handle_youtube_extract_thumbnail()
+            return
+
+        if path == "/api/youtube/upload_thumbnail":
+            self.handle_youtube_upload_thumbnail()
             return
 
         self.send_error(404, "Endpoint not found")
@@ -1613,6 +1640,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             "has_client_secret": bool(sec.get("client_secret")),
             "redirect_uri": f"{self._get_origin_base()}/api/youtube/oauth_callback",
             "categories": CATEGORY_CHOICES,
+            "languages": LANGUAGE_CHOICES,
         })
 
     def handle_youtube_config(self):
@@ -1697,6 +1725,16 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             data.get("clip_name", ""),
             data.get("folder_name", ""),
         )
+        width = int(data.get("width") or 0)
+        height = int(data.get("height") or 0)
+        dur = float(data.get("duration") or 0.0)
+        if clip_path and (width == 0 or dur == 0.0):
+            meta = probe_video(clip_path, verify_tail=False)
+            if meta:
+                width = width or int(meta.get("width") or 0)
+                height = height or int(meta.get("height") or 0)
+                dur = dur or float(meta.get("duration") or 0.0)
+
         mock_gemini = self._resolve_local_mock_base(data.get("_test_mock_gemini_base"))
         result = generate_ai_metadata_for_clip(
             gemini_api_key=gemini_key,
@@ -1706,7 +1744,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             niche=data.get("niche") or "Entertainment",
             language=data.get("language") or "English",
             clip_path=str(clip_path) if clip_path else "",
-            clip_duration=float(data.get("duration") or 0.0),
+            clip_duration=dur,
+            width=width,
+            height=height,
+            video_type=data.get("video_type") or "auto",
             overlay_text=data.get("overlay_text") or "",
             playlist_url=data.get("playlist_url") or "",
             previous_title=data.get("previous_title") or "",
@@ -1714,6 +1755,56 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             gemini_base_url=mock_gemini or "https://generativelanguage.googleapis.com/v1beta",
         )
         self.send_json({"success": True, **result})
+
+    def handle_youtube_extract_thumbnail(self):
+        data = self.read_json_body()
+        clip_path = self._resolve_output_clip_path(
+            data.get("clip_name", ""),
+            data.get("folder_name", ""),
+        )
+        if not clip_path or not clip_path.exists():
+            self.send_json({"error": "Clip not found for thumbnail extraction."}, status=404)
+            return
+        meta = probe_video(clip_path, verify_tail=False) or {}
+        dur = float(data.get("duration") or meta.get("duration") or 4.0)
+        thumb_name = f"thumb_{clip_path.stem}_{int(time.time())}.jpg"
+        out_path = THUMBS_DIR / thumb_name
+        try:
+            extract_auto_thumbnail(clip_path, FFMPEG, out_path, duration=dur)
+            self.send_json({
+                "success": True,
+                "thumbnail_name": thumb_name,
+                "thumbnail_url": f"/api/youtube/thumb?name={urllib.parse.quote(thumb_name)}",
+            })
+        except Exception as exc:
+            self.send_json({"error": f"Thumbnail extraction failed: {exc}"}, status=500)
+
+    def handle_youtube_upload_thumbnail(self):
+        content_type = self.headers.get("Content-Type", "")
+        if not content_type.startswith("multipart/form-data"):
+            self.send_json({"error": "Expected multipart/form-data"}, status=400)
+            return
+        form = cgi.FieldStorage(
+            fp=self.rfile,
+            headers=self.headers,
+            environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": content_type},
+        )
+        if "file" not in form or not form["file"].filename:
+            self.send_json({"error": "No thumbnail file selected"}, status=400)
+            return
+        file_item = form["file"]
+        ext = os.path.splitext(file_item.filename)[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png"):
+            ext = ".jpg"
+        thumb_name = f"custom_thumb_{uuid.uuid4().hex[:10]}{ext}"
+        out_path = THUMBS_DIR / thumb_name
+        with open(out_path, "wb") as f:
+            shutil.copyfileobj(file_item.file, f, length=262144)
+        self.send_json({
+            "success": True,
+            "thumbnail_name": thumb_name,
+            "thumbnail_url": f"/api/youtube/thumb?name={urllib.parse.quote(thumb_name)}",
+        })
 
     def handle_youtube_schedule_slots(self):
         data = self.read_json_body()
@@ -1799,12 +1890,20 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         def _worker():
             try:
+                clip_meta = probe_video(clip_path, verify_tail=False) or {}
+                is_short = resolve_is_short(
+                    data.get("video_type") or "auto",
+                    float(data.get("duration") or clip_meta.get("duration") or 0.0),
+                    int(clip_meta.get("width") or 0),
+                    int(clip_meta.get("height") or 0),
+                )
                 norm = normalize_youtube_metadata(
                     data,
                     series_title=data.get("series_title") or folder_name or "Shorts",
                     part_index=int(data.get("part_index", 1)),
                     total_parts=int(data.get("total_parts", 1)),
                     playlist_url=data.get("playlist_url", ""),
+                    is_short=is_short,
                 )
                 snippet = {
                     "title": norm["title"],
@@ -1812,8 +1911,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                     "tags": norm["tags"],
                     "categoryId": norm["categoryId"],
                 }
-                if data.get("default_language"):
-                    snippet["defaultLanguage"] = str(data["default_language"]).strip()
+                def_lang = (data.get("default_language") or norm.get("defaultLanguage") or "").strip()
+                aud_lang = (data.get("default_audio_language") or norm.get("defaultAudioLanguage") or def_lang).strip()
+                if def_lang:
+                    snippet["defaultLanguage"] = def_lang
+                if aud_lang:
+                    snippet["defaultAudioLanguage"] = aud_lang
 
                 up_res = upload_video_resumable(
                     access_token=access_token,
@@ -1822,6 +1925,14 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                     publish_mode=data.get("publish_mode", "scheduled"),
                     publish_at_iso=data.get("publish_at", ""),
                     made_for_kids=bool(data.get("made_for_kids", False)),
+                    contains_synthetic_media=bool(data.get("contains_synthetic_media", False)),
+                    license_type=data.get("license", "youtube"),
+                    embeddable=bool(data.get("embeddable", True)),
+                    public_stats_viewable=bool(data.get("public_stats_viewable", True)),
+                    notify_subscribers=bool(data.get("notify_subscribers", True)),
+                    has_paid_promotion=bool(data.get("has_paid_promotion", False)),
+                    recording_date=data.get("recording_date", ""),
+                    is_short=is_short,
                     progress_cb=_progress_cb,
                     upload_url_base=(
                         f"{mock_upload}/upload/youtube/v3/videos"
@@ -1829,6 +1940,22 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                         else YOUTUBE_UPLOAD_URL
                     ),
                 )
+                thumb_name = os.path.basename((data.get("thumbnail_name") or "").strip())
+                if thumb_name:
+                    tp = THUMBS_DIR / thumb_name
+                    if tp.exists():
+                        thumb_base = (
+                            f"{mock_upload}/upload/youtube/v3/thumbnails/set"
+                            if mock_upload
+                            else YOUTUBE_THUMBNAIL_URL
+                        )
+                        up_res["thumbnail_uploaded"] = upload_custom_thumbnail(
+                            access_token=access_token,
+                            video_id=up_res["video_id"],
+                            thumb_path=tp,
+                            thumb_url_base=thumb_base,
+                        )
+
                 playlist_id = (data.get("playlist_id") or "").strip()
                 if playlist_id:
                     add_video_to_playlist(

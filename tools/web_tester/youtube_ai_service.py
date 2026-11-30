@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Gemini AI Shorts Metadata Generator + YouTube Data API v3 Scheduled Publisher
----------------------------------------------------------------------------
-Standard-library service powering Step 7 (Publish & Schedule to YouTube Studio)
-in the ShortsSplitter Web Tester. Zero external pip dependencies required.
+Gemini AI Video/Shorts Metadata Generator + Complete YouTube Data API v3 Publisher
+----------------------------------------------------------------------------------
+Standard-library service powering YouTube Studio metadata generation (Shorts &
+standard videos), full API option mapping, thumbnails, playlists, and scheduled uploads.
 """
 
 import base64
@@ -29,6 +29,7 @@ GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 YOUTUBE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+YOUTUBE_THUMBNAIL_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 MAX_TITLE_CHARS = 100
@@ -45,6 +46,27 @@ CATEGORY_CHOICES = {
     "23": "Comedy",
     "10": "Music",
     "17": "Sports",
+    "26": "Howto & Style",
+    "25": "News & Politics",
+    "2": "Autos & Vehicles",
+    "15": "Pets & Animals",
+    "19": "Travel & Events",
+}
+
+LANGUAGE_CHOICES = {
+    "": "Auto / Channel Default",
+    "en": "English (en)",
+    "hi": "Hindi (hi)",
+    "ta": "Tamil (ta)",
+    "te": "Telugu (te)",
+    "ml": "Malayalam (ml)",
+    "kn": "Kannada (kn)",
+    "es": "Spanish (es)",
+    "pt": "Portuguese (pt)",
+    "fr": "French (fr)",
+    "de": "German (de)",
+    "ar": "Arabic (ar)",
+    "ja": "Japanese (ja)",
 }
 
 
@@ -54,7 +76,7 @@ class YouTubeAiConfigStore:
     def __init__(self, base_dir: Path):
         self.tokens_path = base_dir / ".youtube_tokens.json"
         self.secrets_path = base_dir / ".web_secrets.json"
-        self._pending_oauth = {}  # state -> {verifier, client_id, client_secret, redirect_uri, created_at}
+        self._pending_oauth = {}
 
     def _read_json(self, path: Path) -> dict:
         if not path.exists():
@@ -115,7 +137,6 @@ class YouTubeAiConfigStore:
             "redirect_uri": redirect_uri,
             "created_at": time.time(),
         }
-        # Clean stale states older than 15 minutes
         cutoff = time.time() - 900
         for k in list(self._pending_oauth.keys()):
             if self._pending_oauth[k]["created_at"] < cutoff:
@@ -240,19 +261,39 @@ def fetch_my_channel(access_token: str, api_base: str = YOUTUBE_API_BASE) -> dic
     return {"channel_id": "", "channel_title": "Connected YouTube Channel"}
 
 
+def resolve_is_short(video_type: str = "auto", duration: float = 0.0, width: int = 0, height: int = 0) -> bool:
+    vt = (video_type or "auto").strip().lower()
+    if vt == "shorts":
+        return True
+    if vt in ("video", "standard", "standard_video"):
+        return False
+    if duration and float(duration) > 180.0:
+        return False
+    if width > 0 and height > 0 and width > height:
+        return False
+    return True
+
+
 def normalize_youtube_metadata(
     raw: dict,
     series_title: str,
     part_index: int,
     total_parts: int,
     playlist_url: str = "",
+    is_short: bool = True,
 ) -> dict:
-    """Clamps title (<=100), description (<=5000), tags (<=500 total), and ensures #Shorts."""
+    """Clamps title (<=100), description (<=5000), tags (<=500 total), language codes, and #Shorts only when is_short=True."""
+    clean_series = re.sub(r"[_-]+", " ", series_title or "Video").strip()
     title = re.sub(r"\s+", " ", str(raw.get("title") or "")).strip()
     if not title:
-        clean_series = re.sub(r"[_-]+", " ", series_title or "Story").strip()
-        title = f"{clean_series} | Part {part_index}/{total_parts} #Shorts"
-    if "#shorts" not in title.lower():
+        if total_parts > 1:
+            title = f"{clean_series} | Part {part_index}/{total_parts}"
+        else:
+            title = clean_series
+        if is_short:
+            title = f"{title} #Shorts"
+
+    if is_short and "#shorts" not in title.lower():
         if len(title) + len(" #Shorts") <= MAX_TITLE_CHARS:
             title = f"{title} #Shorts"
         else:
@@ -262,15 +303,18 @@ def normalize_youtube_metadata(
 
     desc = str(raw.get("description") or "").strip()
     if not desc:
-        clean_series = re.sub(r"[_-]+", " ", series_title or "Series").strip()
-        desc = (
-            f"Watch Part {part_index} of {total_parts} from {clean_series}!\n"
-            "Follow & subscribe so you don't miss the next part.\n\n"
-            "#Shorts #YouTubeShorts"
-        )
+        if total_parts > 1:
+            desc = (
+                f"Watch Part {part_index} of {total_parts} from {clean_series}!\n"
+                "Subscribe so you don't miss the next part."
+            )
+        else:
+            desc = f"{clean_series}\nSubscribe for more videos!"
+        if is_short:
+            desc = f"{desc}\n\n#Shorts #YouTubeShorts"
     if playlist_url and playlist_url not in desc:
         desc = f"{desc}\n\nFull Series Playlist: {playlist_url}"
-    if "#shorts" not in desc.lower():
+    if is_short and "#shorts" not in desc.lower():
         desc = f"{desc}\n#Shorts"
     if len(desc) > MAX_DESCRIPTION_CHARS:
         desc = desc[:MAX_DESCRIPTION_CHARS].rstrip()
@@ -292,18 +336,27 @@ def normalize_youtube_metadata(
         tags.append(clean_t)
         budget += cost
 
-    if "shorts" not in seen and budget + 7 <= MAX_TAGS_TOTAL_CHARS:
+    if is_short and "shorts" not in seen and budget + 7 <= MAX_TAGS_TOTAL_CHARS:
         tags.append("shorts")
 
     cat_id = str(raw.get("categoryId") or "24").strip()
     if cat_id not in CATEGORY_CHOICES:
         cat_id = "24"
 
+    def_lang = str(raw.get("defaultLanguage") or "").strip()
+    aud_lang = str(raw.get("defaultAudioLanguage") or def_lang).strip()
+    pinned_comment = str(raw.get("pinnedComment") or "").strip()
+
     return {
         "title": title,
         "description": desc,
         "tags": tags,
         "categoryId": cat_id,
+        "defaultLanguage": def_lang,
+        "defaultAudioLanguage": aud_lang,
+        "pinnedComment": pinned_comment,
+        "containsSyntheticMedia": bool(raw.get("containsSyntheticMedia", False)),
+        "isShort": bool(is_short),
     }
 
 
@@ -314,81 +367,124 @@ def _build_offline_fallback_metadata(
     niche: str,
     language: str,
     playlist_url: str = "",
+    is_short: bool = True,
 ) -> dict:
     clean_series = re.sub(r"[_-]+", " ", series_title or "Story").strip()
     is_final = total_parts >= 2 and part_index == total_parts
-    hook_prefix = (
-        f"Finale Part {part_index}/{total_parts}: The Ending"
-        if is_final
-        else f"Part {part_index}/{total_parts} • Wait For The Twist"
-    )
-    title = f"{clean_series} — {hook_prefix} #Shorts"
-    next_line = (
-        "Thank you for watching the complete series! Drop your thoughts below."
-        if is_final
-        else f"Part {part_index} of {total_parts} — Subscribe & turn on alerts for Part {part_index + 1}!"
-    )
+    fmt_word = "Short" if is_short else "Episode"
+    if total_parts > 1:
+        hook_prefix = (
+            f"Finale Part {part_index}/{total_parts}: The Ending"
+            if is_final
+            else f"Part {part_index}/{total_parts} • Wait For The Moment"
+        )
+        title = f"{clean_series} — {hook_prefix}"
+        next_line = (
+            "Thanks for watching the complete series! Share your thoughts in the comments."
+            if is_final
+            else f"Part {part_index} of {total_parts} — Subscribe for Part {part_index + 1}!"
+        )
+    else:
+        title = f"{clean_series} | Full {fmt_word}"
+        next_line = "Subscribe & turn on notifications for more uploads!"
+
     niche_tag = re.sub(r"[^a-zA-Z0-9]", "", niche or "Entertainment")
     series_tag = re.sub(r"[^a-zA-Z0-9]", "", clean_series)
-    desc = (
-        f"{clean_series} | Part {part_index} of {total_parts}\n"
-        f"{next_line}\n\n"
+    tags_header = (
         f"#Shorts #{niche_tag or 'Viral'} #{series_tag or 'Story'}"
+        if is_short
+        else f"#{niche_tag or 'Entertainment'} #{series_tag or 'Video'}"
     )
+    desc = f"{clean_series}\n{next_line}\n\n{tags_header}"
+
     raw_tags = [
-        "shorts",
-        "youtubeshorts",
         clean_series.lower(),
-        f"{clean_series.lower()} part {part_index}",
+        f"{clean_series.lower()} part {part_index}" if total_parts > 1 else f"{clean_series.lower()} full video",
         niche.lower() if niche else "entertainment",
         language.lower() if language else "english",
-        "viral shorts",
         "storytelling",
     ]
-    return normalize_youtube_metadata(
-        {"title": title, "description": desc, "tags": raw_tags, "categoryId": "24"},
+    if is_short:
+        raw_tags = ["shorts", "youtubeshorts", "viral shorts"] + raw_tags
+
+    lang_raw = (language or "").strip()
+    lang_code = ""
+    if lang_raw in LANGUAGE_CHOICES:
+        lang_code = lang_raw
+    else:
+        for k, v in LANGUAGE_CHOICES.items():
+            if k and (lang_raw.lower() == k.lower() or lang_raw.lower() in v.lower()):
+                lang_code = k
+                break
+
+    res = normalize_youtube_metadata(
+        {
+            "title": title,
+            "description": desc,
+            "tags": raw_tags,
+            "categoryId": "24",
+            "defaultLanguage": lang_code,
+            "defaultAudioLanguage": lang_code,
+            "pinnedComment": (
+                f"Which part of {clean_series} is your favorite so far?"
+                if not is_final
+                else f"What did you think of the ending of {clean_series}?"
+            ),
+        },
         series_title=series_title,
         part_index=part_index,
         total_parts=total_parts,
         playlist_url=playlist_url,
+        is_short=is_short,
     )
+    return res
 
 
-def _extract_clip_keyframes_b64(clip_path: Path, ffmpeg_bin: str, duration: float, count: int = 3) -> list:
+def _extract_clip_multimodal_parts(clip_path: Path, ffmpeg_bin: str, duration: float) -> list:
     if not clip_path or not clip_path.exists():
         return []
-    frames = []
+    parts = []
     dur = max(float(duration or 10.0), 1.0)
-    fracs = [0.15, 0.50, 0.85][:count]
-    tmp_dir = Path(tempfile.mkdtemp(prefix="yt_ai_frames_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="yt_ai_media_"))
     try:
-        for idx, frac in enumerate(fracs):
+        for idx, frac in enumerate([0.15, 0.50, 0.85]):
             ts = min(max(dur * frac, 0.2), max(dur - 0.3, 0.2))
             frame_path = tmp_dir / f"f_{idx}.jpg"
             cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-ss",
-                f"{ts:.2f}",
-                "-i",
-                str(clip_path),
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=360:-2",
-                "-q:v",
-                "6",
-                str(frame_path),
+                ffmpeg_bin, "-y", "-ss", f"{ts:.2f}", "-i", str(clip_path),
+                "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "6", str(frame_path),
             ]
             subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
             if frame_path.exists() and frame_path.stat().st_size > 256:
                 b64 = base64.b64encode(frame_path.read_bytes()).decode("ascii")
-                frames.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
+                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
+
+        # Compact first 35s mono MP3 speech snippet (<= 250 KB) so Gemini hears dialogue too
+        audio_path = tmp_dir / "speech.mp3"
+        acmd = [
+            ffmpeg_bin, "-y", "-i", str(clip_path), "-t", "35", "-vn",
+            "-ac", "1", "-ar", "16000", "-b:a", "32k", str(audio_path),
+        ]
+        subprocess.run(acmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        if audio_path.exists() and 1024 < audio_path.stat().st_size <= 350000:
+            ab64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+            parts.append({"inlineData": {"mimeType": "audio/mp3", "data": ab64}})
     except Exception:
         pass
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-    return frames
+    return parts
+
+
+def extract_auto_thumbnail(clip_path: Path, ffmpeg_bin: str, out_path: Path, duration: float = 0.0) -> Path:
+    ts = max(float(duration or 4.0) * 0.35, 0.5)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg_bin, "-y", "-ss", f"{ts:.2f}", "-i", str(clip_path),
+        "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "3", str(out_path),
+    ]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=20)
+    return out_path
 
 
 def generate_ai_metadata_for_clip(
@@ -401,6 +497,9 @@ def generate_ai_metadata_for_clip(
     language: str = "English",
     clip_path: str = "",
     clip_duration: float = 0.0,
+    width: int = 0,
+    height: int = 0,
+    video_type: str = "auto",
     overlay_text: str = "",
     playlist_url: str = "",
     previous_title: str = "",
@@ -408,14 +507,11 @@ def generate_ai_metadata_for_clip(
     model: str = "gemini-2.5-flash",
     gemini_base_url: str = GEMINI_API_BASE,
 ) -> dict:
-    """
-    Calls Gemini API (multimodal with keyframes if clip file exists) to produce
-    high-reach Shorts title, description, tags, and categoryId. Falls back safely offline.
-    """
+    is_short = resolve_is_short(video_type, clip_duration, width, height)
     clean_key = (gemini_api_key or "").strip()
     if not clean_key:
         fallback = _build_offline_fallback_metadata(
-            series_title, part_index, total_parts, niche, language, playlist_url
+            series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
         )
         fallback["source"] = "offline_fallback"
         fallback["note"] = "No Gemini API key configured; generated smart template metadata."
@@ -423,25 +519,30 @@ def generate_ai_metadata_for_clip(
 
     parts_payload = []
     if clip_path:
-        frames = _extract_clip_keyframes_b64(Path(clip_path), ffmpeg_bin, clip_duration, count=3)
-        parts_payload.extend(frames)
+        parts_payload.extend(_extract_clip_multimodal_parts(Path(clip_path), ffmpeg_bin, clip_duration))
 
+    fmt_desc = "vertical/square YouTube Short (include #Shorts)" if is_short else "standard horizontal YouTube Video (do NOT force #Shorts)"
     continuity_note = (
         f"Previous part title for continuity (do not repeat verbatim): {previous_title}"
         if previous_title
         else ""
     )
     prompt = (
-        "You are an expert YouTube Shorts SEO & audience-retention strategist.\n"
-        f"Generate metadata for Part {part_index} of {total_parts} from the video series '{series_title}'.\n"
-        f"Niche/Genre: {niche}. Language: {language}.\n"
-        f"Clip Duration: {clip_duration:.1f}s. On-screen badge: '{overlay_text}'. {continuity_note}\n\n"
-        "Return strict JSON matching these rules:\n"
-        "1. title (<= 95 chars): Curiosity/emotion hook referencing the visible scene + 'Part {n}/{total}' + '#Shorts'.\n"
-        "2. description (<= 1200 chars): Engaging 2-line hook, continuity CTA asking viewers to subscribe for next part, 3-5 niche hashtags including #Shorts.\n"
-        "3. tags: Array of 8-14 focused search keywords/phrases (no # symbols, total combined characters < 450).\n"
-        "4. categoryId: Numeric string choosing best fit from 24 (Entertainment), 1 (Film & Animation), 22 (People & Blogs), 27 (Education), 20 (Gaming), 28 (Science & Tech), 23 (Comedy), 10 (Music), 17 (Sports)."
-    ).replace("{n}", str(part_index)).replace("{total}", str(total_parts))
+        "You are an expert YouTube Studio growth, CTR, and audience-retention strategist.\n"
+        f"Analyze the provided video frames and audio dialogue for {fmt_desc}.\n"
+        f"Series/Project: '{series_title}'. Part {part_index} of {total_parts}.\n"
+        f"Preferred Niche: {niche}. Preferred Language: {language}.\n"
+        f"Duration: {clip_duration:.1f}s. On-screen text badge: '{overlay_text}'. {continuity_note}\n\n"
+        "Return strict JSON populating ALL YouTube Studio metadata fields accurately based on what happens in the clip:\n"
+        "1. title (<= 95 chars): High-CTR curiosity/scene hook matching actual visuals/dialogue.\n"
+        "2. description (<= 1800 chars): Engaging opening hook (first 2 lines before 'Show more'), concise summary/story context, continuity CTA, and 3-5 targeted hashtags.\n"
+        "3. tags: Array of 10-15 high-intent search keywords & phrases (no # symbols, total chars < 450).\n"
+        "4. categoryId: Best numeric category ID from 24, 1, 22, 27, 20, 28, 23, 10, 17, 26, 25, 2, 15, 19.\n"
+        "5. defaultLanguage: Two-letter BCP-47 code for title/description (e.g. 'en', 'hi', 'ta', 'es').\n"
+        "6. defaultAudioLanguage: Two-letter BCP-47 code spoken in audio (or same as defaultLanguage).\n"
+        "7. pinnedComment: Engaging first-comment question/CTA for viewers to boost comment velocity.\n"
+        "8. containsSyntheticMedia: Boolean true ONLY if clip depicts realistic AI-generated visuals/voice."
+    )
 
     parts_payload.append({"text": prompt})
     body = {
@@ -455,8 +556,15 @@ def generate_ai_metadata_for_clip(
                     "description": {"type": "STRING"},
                     "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "categoryId": {"type": "STRING"},
+                    "defaultLanguage": {"type": "STRING"},
+                    "defaultAudioLanguage": {"type": "STRING"},
+                    "pinnedComment": {"type": "STRING"},
+                    "containsSyntheticMedia": {"type": "BOOLEAN"},
                 },
-                "required": ["title", "description", "tags", "categoryId"],
+                "required": [
+                    "title", "description", "tags", "categoryId",
+                    "defaultLanguage", "defaultAudioLanguage", "pinnedComment", "containsSyntheticMedia"
+                ],
             },
             "temperature": 0.7,
         },
@@ -470,11 +578,9 @@ def generate_ai_metadata_for_clip(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
+        with urllib.request.urlopen(req, timeout=40) as resp:
             raw_resp = json.loads(resp.read().decode("utf-8"))
-        text_out = (
-            raw_resp["candidates"][0]["content"]["parts"][0]["text"]
-        )
+        text_out = raw_resp["candidates"][0]["content"]["parts"][0]["text"]
         parsed = json.loads(text_out)
         normalized = normalize_youtube_metadata(
             parsed,
@@ -482,12 +588,13 @@ def generate_ai_metadata_for_clip(
             part_index=part_index,
             total_parts=total_parts,
             playlist_url=playlist_url,
+            is_short=is_short,
         )
         normalized["source"] = "gemini"
         return normalized
     except Exception as exc:
         fallback = _build_offline_fallback_metadata(
-            series_title, part_index, total_parts, niche, language, playlist_url
+            series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
         )
         fallback["source"] = "offline_fallback"
         fallback["note"] = f"Gemini unavailable ({exc}); used smart template."
@@ -503,18 +610,16 @@ def compute_schedule_timestamps(
     daily_slots: list = None,
     tz_offset_minutes: int = 0,
 ) -> list:
-    """
-    Computes sequential future ISO-8601 UTC publishAt timestamps (`YYYY-MM-DDTHH:MM:SSZ`)
-    so clips publish one-by-one in YouTube Studio order.
-    """
     if count <= 0:
         return []
+    if mode in ("public", "unlisted", "private", "privateDraft"):
+        return ["" for _ in range(count)]
 
     local_tz = timezone(timedelta(minutes=int(tz_offset_minutes or 0)))
     now_utc = datetime.now(timezone.utc)
     min_future = now_utc + timedelta(minutes=5)
-
     start_dt_utc = min_future + timedelta(minutes=5)
+
     if start_iso:
         try:
             iso_clean = start_iso.strip().replace("Z", "+00:00")
@@ -524,12 +629,11 @@ def compute_schedule_timestamps(
             start_dt_utc = parsed.astimezone(timezone.utc)
         except Exception:
             pass
-
     if start_dt_utc < min_future:
         start_dt_utc = min_future
 
     results = []
-    if mode == "daily_slots" and daily_slots:
+    if mode in ("daily_slots", "dailySlots") and daily_slots:
         parsed_slots = []
         for slot in daily_slots:
             m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(slot))
@@ -545,8 +649,7 @@ def compute_schedule_timestamps(
         day_cursor = start_local.replace(hour=0, minute=0, second=0, microsecond=0)
         while len(results) < count:
             for hh, mm in parsed_slots:
-                candidate_local = day_cursor.replace(hour=hh, minute=mm)
-                candidate_utc = candidate_local.astimezone(timezone.utc)
+                candidate_utc = day_cursor.replace(hour=hh, minute=mm).astimezone(timezone.utc)
                 if candidate_utc >= start_dt_utc:
                     results.append(candidate_utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
                     if len(results) >= count:
@@ -562,66 +665,50 @@ def compute_schedule_timestamps(
     return results
 
 
-def create_youtube_playlist(
-    access_token: str,
-    title: str,
-    description: str = "",
-    privacy_status: str = "public",
-    api_base: str = YOUTUBE_API_BASE,
-) -> dict:
+def create_youtube_playlist(access_token: str, title: str, description: str = "", privacy_status: str = "public", api_base: str = YOUTUBE_API_BASE) -> dict:
     payload = {
-        "snippet": {
-            "title": title[:150],
-            "description": description[:5000],
-        },
+        "snippet": {"title": title[:150], "description": description[:5000]},
         "status": {"privacyStatus": privacy_status},
     }
     url = f"{api_base.rstrip('/')}/playlists?part=snippet,status"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-        },
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         res = json.loads(resp.read().decode("utf-8"))
     pid = res.get("id", "")
-    return {
-        "playlist_id": pid,
-        "playlist_url": f"https://www.youtube.com/playlist?list={pid}" if pid else "",
-    }
+    return {"playlist_id": pid, "playlist_url": f"https://www.youtube.com/playlist?list={pid}" if pid else ""}
 
 
-def add_video_to_playlist(
-    access_token: str,
-    playlist_id: str,
-    video_id: str,
-    api_base: str = YOUTUBE_API_BASE,
-):
-    payload = {
-        "snippet": {
-            "playlistId": playlist_id,
-            "resourceId": {
-                "kind": "youtube#video",
-                "videoId": video_id,
-            },
-        }
-    }
+def add_video_to_playlist(access_token: str, playlist_id: str, video_id: str, api_base: str = YOUTUBE_API_BASE):
+    payload = {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
     url = f"{api_base.rstrip('/')}/playlistItems?part=snippet"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-        },
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def upload_custom_thumbnail(access_token: str, video_id: str, thumb_path: Path, thumb_url_base: str = YOUTUBE_THUMBNAIL_URL) -> bool:
+    if not thumb_path or not thumb_path.exists():
+        return False
+    mime = "image/png" if thumb_path.suffix.lower() == ".png" else "image/jpeg"
+    url = f"{thumb_url_base.rstrip('/')}?videoId={urllib.parse.quote(video_id)}&uploadType=media"
+    req = urllib.request.Request(
+        url,
+        data=thumb_path.read_bytes(),
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": mime},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return 200 <= resp.status < 300
 
 
 def upload_video_resumable(
@@ -632,37 +719,66 @@ def upload_video_resumable(
     publish_mode: str = "scheduled",
     publish_at_iso: str = "",
     made_for_kids: bool = False,
+    contains_synthetic_media: bool = False,
+    license_type: str = "youtube",
+    embeddable: bool = True,
+    public_stats_viewable: bool = True,
+    notify_subscribers: bool = True,
+    has_paid_promotion: bool = False,
+    recording_date: str = "",
+    is_short: bool = True,
     progress_cb=None,
     upload_url_base: str = YOUTUBE_UPLOAD_URL,
     chunk_bytes: int = 4 * 1024 * 1024,
 ) -> dict:
-    """
-    Streams MP4 video file from disk in fixed chunks using the official YouTube
-    resumable upload protocol (never loads full video bytes into memory).
-    """
     if not file_path.exists():
         raise FileNotFoundError(f"Clip file missing: {file_path}")
 
     file_size = file_path.stat().st_size
-    if publish_mode == "scheduled" and publish_at_iso:
+    license_clean = license_type if license_type in ("youtube", "creativeCommon") else "youtube"
+
+    if publish_mode in ("scheduled", "interval", "daily_slots", "scheduled_interval", "scheduled_daily_slots") and publish_at_iso:
         status_obj = {
             "privacyStatus": "private",
             "publishAt": publish_at_iso,
             "selfDeclaredMadeForKids": bool(made_for_kids),
+            "containsSyntheticMedia": bool(contains_synthetic_media),
+            "license": license_clean,
+            "embeddable": bool(embeddable),
+            "publicStatsViewable": bool(public_stats_viewable),
         }
     else:
         privacy = publish_mode if publish_mode in ("public", "unlisted", "private") else "private"
         status_obj = {
             "privacyStatus": privacy,
             "selfDeclaredMadeForKids": bool(made_for_kids),
+            "containsSyntheticMedia": bool(contains_synthetic_media),
+            "license": license_clean,
+            "embeddable": bool(embeddable),
+            "publicStatsViewable": bool(public_stats_viewable),
         }
 
-    meta_payload = json.dumps({
-        "snippet": snippet,
-        "status": status_obj,
-    }).encode("utf-8")
+    parts = ["snippet", "status"]
+    resource_body = {"snippet": snippet, "status": status_obj}
 
-    init_url = f"{upload_url_base.rstrip('/')}?uploadType=resumable&part=snippet,status"
+    clean_rec_date = (recording_date or "").strip()
+    if clean_rec_date:
+        if len(clean_rec_date) == 10:
+            clean_rec_date = f"{clean_rec_date}T00:00:00Z"
+        parts.append("recordingDetails")
+        resource_body["recordingDetails"] = {"recordingDate": clean_rec_date}
+
+    if has_paid_promotion:
+        parts.append("paidProductPlacementDetails")
+        resource_body["paidProductPlacementDetails"] = {"hasPaidProductPlacement": True}
+
+    meta_payload = json.dumps(resource_body).encode("utf-8")
+    query_params = urllib.parse.urlencode({
+        "uploadType": "resumable",
+        "part": ",".join(parts),
+        "notifySubscribers": "true" if notify_subscribers else "false",
+    })
+    init_url = f"{upload_url_base.rstrip('/')}?{query_params}"
     init_req = urllib.request.Request(
         init_url,
         data=meta_payload,
@@ -713,16 +829,11 @@ def upload_video_resumable(
                     break
                 if r.status == 308:
                     range_hdr = r.getheader("Range")
-                    if range_hdr and "-" in range_hdr:
-                        offset = int(range_hdr.split("-")[1]) + 1
-                    else:
-                        offset = end_byte + 1
+                    offset = int(range_hdr.split("-")[1]) + 1 if (range_hdr and "-" in range_hdr) else end_byte + 1
                     if progress_cb:
                         progress_cb(min(99, int((offset * 100) / max(file_size, 1))))
                     continue
-                raise RuntimeError(
-                    f"YouTube upload HTTP {r.status}: {resp_body.decode('utf-8', errors='replace')}"
-                )
+                raise RuntimeError(f"YouTube upload HTTP {r.status}: {resp_body.decode('utf-8', errors='replace')}")
             finally:
                 conn.close()
 
@@ -730,11 +841,11 @@ def upload_video_resumable(
         raise RuntimeError("Upload completed without returning a YouTube video ID.")
 
     video_id = response_json["id"]
+    watch_url = f"https://youtube.com/shorts/{video_id}" if is_short else f"https://www.youtube.com/watch?v={video_id}"
     return {
         "video_id": video_id,
-        "watch_url": f"https://youtube.com/shorts/{video_id}",
+        "watch_url": watch_url,
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
-        "publish_at": publish_at_iso if publish_mode == "scheduled" else None,
+        "publish_at": status_obj.get("publishAt"),
         "privacy_status": status_obj["privacyStatus"],
     }
-

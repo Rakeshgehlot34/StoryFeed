@@ -99,6 +99,7 @@ Automated test files in `test/`:
 | **Dashboard Screen** | `test/features/home/dashboard_screen_test.dart` | Empty state placeholder, populated activity stats, recent project cards. |
 | **History Screen** | `test/features/history/history_screen_test.dart` | Project list, swipe/button delete with undo SnackBar restoration. |
 | **Settings Screen** | `test/features/settings/settings_screen_test.dart` | ThemeMode switching, accent color selection, duplicate mode persistence. |
+| **YouTube & AI Publish** | `test/features/youtube/youtube_publish_test.dart` | Shorts vs Standard Video normalization, UTC slot scheduler, Studio API payload builder, Gemini mock, PKCE OAuth, resumable chunk & thumbnail upload, and Studio UI/dialog widgets. |
 
 ---
 

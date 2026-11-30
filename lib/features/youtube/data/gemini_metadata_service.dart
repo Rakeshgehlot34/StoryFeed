@@ -6,9 +6,9 @@ import '../../screenshot/domain/models/screenshot_config.dart';
 import '../domain/models/youtube_publish_models.dart';
 import '../domain/youtube_metadata_normalizer.dart';
 
-/// Generates reach-optimized YouTube Shorts metadata using Google Gemini multimodal API
+/// Generates complete YouTube Studio metadata via Google Gemini multimodal API
 /// (analyzing clip keyframes via [VideoProcessor] without importing FFmpeg directly)
-/// with deterministic offline fallback when disconnected or without an API key.
+/// with deterministic smart SEO fallback when offline or unconfigured.
 class GeminiMetadataService {
   final VideoProcessor videoProcessor;
   final String geminiBaseUrl;
@@ -20,7 +20,8 @@ class GeminiMetadataService {
     this.model = 'gemini-2.5-flash',
   });
 
-  /// Produces SEO title, description, tags, and categoryId for a single exported Short.
+  /// Produces SEO title, description, tags, categoryId, languages, pinnedComment,
+  /// and AI disclosure hint tailored to YouTube Shorts or standard videos.
   Future<YouTubeMetadataResult> generateForClip({
     required String geminiApiKey,
     required YouTubePublishItem item,
@@ -28,6 +29,8 @@ class GeminiMetadataService {
     String playlistUrl = '',
     String previousTitle = '',
   }) async {
+    final isShort = item.resolveIsShort(cadence);
+    final effectiveLang = item.effectiveLanguage(cadence);
     final cleanKey = geminiApiKey.trim();
     if (cleanKey.isEmpty) {
       return YouTubeMetadataNormalizer.buildOfflineFallback(
@@ -35,9 +38,10 @@ class GeminiMetadataService {
         partIndex: item.partIndex,
         totalParts: item.totalParts,
         niche: cadence.niche,
-        language: cadence.language,
+        language: effectiveLang,
+        audioLanguage: item.effectiveAudioLanguage(cadence),
         playlistUrl: playlistUrl,
-        note: 'No Gemini API key set; generated smart offline SEO metadata.',
+        isShort: isShort,
       );
     }
 
@@ -46,31 +50,46 @@ class GeminiMetadataService {
       durationSeconds: item.durationSeconds,
     );
 
-    final continuity = previousTitle.isNotEmpty
-        ? 'Previous part title for continuity (do not repeat verbatim): $previousTitle.'
+    final formatDesc = isShort
+        ? 'vertical/square YouTube Short (include #Shorts cleanly)'
+        : 'standard YouTube video (optimize long-form CTR; do NOT force #Shorts)';
+    final dimsNote = (item.width > 0 && item.height > 0)
+        ? 'Resolution: ${item.width}x${item.height}. '
         : '';
+    final continuityNote = previousTitle.isEmpty
+        ? ''
+        : 'Previous episode title (keep continuity without repeating verbatim): "$previousTitle". ';
+    final catGuide = YouTubeMetadataNormalizer.categories.entries
+        .map((e) => '${e.key}=${e.value}')
+        .join(', ');
 
     final prompt =
-        'You are an expert YouTube Shorts SEO & retention strategist.\n'
-        'Generate metadata for Part ${item.partIndex} of ${item.totalParts} of "${cadence.seriesTitle}".\n'
-        'Niche: ${cadence.niche}. Language: ${cadence.language}.\n'
-        'Duration: ${item.durationSeconds.toStringAsFixed(1)}s. Overlay badge: "${item.overlayLabel ?? ''}". $continuity\n'
-        'Return strict JSON with keys:\n'
-        '1. title (<=95 chars): Engaging curiosity/emotion hook + Part ${item.partIndex}/${item.totalParts} + #Shorts.\n'
-        '2. description (<=1200 chars): 2-line hook + subscribe CTA + 3-5 niche hashtags including #Shorts.\n'
-        '3. tags: Array of 8-14 search keywords (no # symbols, total combined characters < 450).\n'
-        '4. categoryId: Best numeric category ID string (24 Entertainment, 1 Film, 22 Blogs, 27 Education, 20 Gaming, 28 Science/Tech, 23 Comedy, 10 Music, 17 Sports).';
+        'You are an expert YouTube Studio growth, CTR, and SEO strategist.\n'
+        'Analyze the keyframes and generate complete upload metadata for a $formatDesc.\n'
+        'Series/Project: "${cadence.seriesTitle}". Part ${item.partIndex} of ${item.totalParts}.\n'
+        'Niche: ${cadence.niche}. Preferred Language Code: $effectiveLang. '
+        'Duration: ${item.durationSeconds.toStringAsFixed(1)}s. $dimsNote$continuityNote\n\n'
+        'Return strict JSON with ALL fields populated based on observed visuals & context:\n'
+        '- title (<= 95 chars): High-CTR hook.\n'
+        '- description (<= 1500 chars): Engaging hook + part summary + CTA + niche hashtags.\n'
+        '- tags (10-15 high-volume search keywords, <= 450 chars combined).\n'
+        '- categoryId: Exact ID string from [$catGuide].\n'
+        '- defaultLanguage: BCP-47 code (e.g. "en", "hi", "ta", "es").\n'
+        '- defaultAudioLanguage: Spoken audio BCP-47 code.\n'
+        '- pinnedComment: Question or hook to pin as first comment.\n'
+        '- containsSyntheticMedia: true ONLY if visuals show synthetic AI/CGI media.\n';
 
-    final partsList = <Map<String, Object?>>[
-      ...frameParts,
-      {'text': prompt},
-    ];
-
-    final payload = <String, Object?>{
+    final payload = {
       'contents': [
-        {'parts': partsList},
+        {
+          'parts': [
+            ...frameParts,
+            {'text': prompt},
+          ],
+        },
       ],
       'generationConfig': {
+        'temperature': 0.55,
         'responseMimeType': 'application/json',
         'responseSchema': {
           'type': 'OBJECT',
@@ -82,94 +101,126 @@ class GeminiMetadataService {
               'items': {'type': 'STRING'},
             },
             'categoryId': {'type': 'STRING'},
+            'defaultLanguage': {'type': 'STRING'},
+            'defaultAudioLanguage': {'type': 'STRING'},
+            'pinnedComment': {'type': 'STRING'},
+            'containsSyntheticMedia': {'type': 'BOOLEAN'},
           },
-          'required': ['title', 'description', 'tags', 'categoryId'],
+          'required': [
+            'title',
+            'description',
+            'tags',
+            'categoryId',
+            'defaultLanguage',
+            'defaultAudioLanguage',
+            'pinnedComment',
+            'containsSyntheticMedia',
+          ],
         },
-        'temperature': 0.7,
       },
     };
 
+    final uri =
+        Uri.parse('$geminiBaseUrl/models/$model:generateContent').replace(
+      queryParameters: {'key': cleanKey},
+    );
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     try {
-      final uri = Uri.parse(
-        '${geminiBaseUrl.replaceAll(RegExp(r'/+$'), '')}/models/$model:generateContent',
-      ).replace(queryParameters: {'key': cleanKey});
-
       final req = await client.postUrl(uri);
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(payload));
       final res = await req.close().timeout(const Duration(seconds: 35));
-      final rawBody = await res.transform(utf8.decoder).join();
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('Gemini HTTP ${res.statusCode}: $rawBody');
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final parsed = _parseGeminiJson(body);
+        return YouTubeMetadataNormalizer.normalize(
+          rawTitle: parsed.title,
+          rawDescription: parsed.description,
+          rawTags: parsed.tags,
+          categoryId: parsed.categoryId,
+          seriesTitle: cadence.seriesTitle,
+          partIndex: item.partIndex,
+          totalParts: item.totalParts,
+          playlistUrl: playlistUrl,
+          isShort: isShort,
+          defaultLanguage: parsed.defaultLanguage.isNotEmpty
+              ? parsed.defaultLanguage
+              : effectiveLang,
+          defaultAudioLanguage: parsed.defaultAudioLanguage.isNotEmpty
+              ? parsed.defaultAudioLanguage
+              : item.effectiveAudioLanguage(cadence),
+          pinnedComment: parsed.pinnedComment,
+          containsSyntheticMedia: parsed.containsSyntheticMedia,
+          source: 'gemini',
+        );
       }
-
-      final parsed = parseGeminiJsonResponse(rawBody);
-      return YouTubeMetadataNormalizer.normalize(
-        rawTitle: parsed.title,
-        rawDescription: parsed.description,
-        rawTags: parsed.tags,
-        categoryId: parsed.categoryId,
-        seriesTitle: cadence.seriesTitle,
-        partIndex: item.partIndex,
-        totalParts: item.totalParts,
-        playlistUrl: playlistUrl,
-        source: 'gemini',
-      );
-    } catch (e) {
       return YouTubeMetadataNormalizer.buildOfflineFallback(
         seriesTitle: cadence.seriesTitle,
         partIndex: item.partIndex,
         totalParts: item.totalParts,
         niche: cadence.niche,
-        language: cadence.language,
+        language: effectiveLang,
+        audioLanguage: item.effectiveAudioLanguage(cadence),
         playlistUrl: playlistUrl,
-        note: 'Gemini unavailable ($e); used offline SEO fallback.',
+        isShort: isShort,
+      );
+    } catch (_) {
+      return YouTubeMetadataNormalizer.buildOfflineFallback(
+        seriesTitle: cadence.seriesTitle,
+        partIndex: item.partIndex,
+        totalParts: item.totalParts,
+        niche: cadence.niche,
+        language: effectiveLang,
+        audioLanguage: item.effectiveAudioLanguage(cadence),
+        playlistUrl: playlistUrl,
+        isShort: isShort,
       );
     } finally {
       client.close(force: true);
     }
   }
 
-  /// Parses structured JSON returned by Gemini `generateContent`.
   static ({
     String title,
     String description,
     List<String> tags,
     String categoryId,
-  }) parseGeminiJsonResponse(String rawResponseBody) {
-    final decoded = jsonDecode(rawResponseBody);
-    if (decoded is! Map) {
-      throw const FormatException('Unexpected Gemini root response.');
-    }
-    final candidates = decoded['candidates'];
-    if (candidates is! List || candidates.isEmpty || candidates.first is! Map) {
+    String defaultLanguage,
+    String defaultAudioLanguage,
+    String pinnedComment,
+    bool containsSyntheticMedia,
+  }) _parseGeminiJson(String rawBody) {
+    final root = jsonDecode(rawBody);
+    if (root is! Map) throw const FormatException('Invalid Gemini root.');
+    final candidates = root['candidates'];
+    if (candidates is! List || candidates.isEmpty) {
       throw const FormatException('Gemini returned no candidates.');
     }
-    final firstCand = Map<String, Object?>.from(candidates.first as Map);
-    final content = firstCand['content'];
-    if (content is! Map) {
-      throw const FormatException('Gemini candidate missing content.');
-    }
-    final parts = content['parts'];
-    if (parts is! List || parts.isEmpty || parts.first is! Map) {
+    final first = candidates.first;
+    final content = first is Map ? first['content'] : null;
+    final parts = content is Map ? content['parts'] : null;
+    if (parts is! List || parts.isEmpty) {
       throw const FormatException('Gemini content missing parts.');
     }
-    final textPart = (parts.first as Map)['text'] as String? ?? '';
-    final jsonPayload = jsonDecode(textPart);
-    if (jsonPayload is! Map) {
-      throw const FormatException('Gemini text part is not valid JSON.');
+    final text = parts.first is Map ? parts.first['text'] as String? ?? '' : '';
+    final decoded = jsonDecode(text);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid Gemini JSON part.');
     }
-    final rawTags = jsonPayload['tags'];
-    final tagList = rawTags is List
-        ? rawTags.map((t) => t.toString()).toList()
-        : const <String>[];
+    final rawTags = decoded['tags'];
     return (
-      title: jsonPayload['title'] as String? ?? '',
-      description: jsonPayload['description'] as String? ?? '',
-      tags: tagList,
-      categoryId: jsonPayload['categoryId'] as String? ?? '24',
+      title: decoded['title'] as String? ?? '',
+      description: decoded['description'] as String? ?? '',
+      tags: rawTags is List
+          ? rawTags.map((e) => e.toString()).toList()
+          : const [],
+      categoryId: decoded['categoryId']?.toString() ?? '24',
+      defaultLanguage: decoded['defaultLanguage'] as String? ?? '',
+      defaultAudioLanguage: decoded['defaultAudioLanguage'] as String? ?? '',
+      pinnedComment: decoded['pinnedComment'] as String? ?? '',
+      containsSyntheticMedia:
+          decoded['containsSyntheticMedia'] as bool? ?? false,
     );
   }
 
@@ -177,27 +228,27 @@ class GeminiMetadataService {
     required String clipPath,
     required double durationSeconds,
   }) async {
-    if (clipPath.isEmpty || clipPath.startsWith('content://')) {
-      return const [];
-    }
+    if (clipPath.isEmpty || durationSeconds <= 0.5) return const [];
     final file = File(clipPath);
     if (!await file.exists()) return const [];
 
-    final dur = durationSeconds > 1.0 ? durationSeconds : 10.0;
-    const fractions = [0.15, 0.50, 0.85];
     final frames = <Map<String, Object?>>[];
-
-    for (final frac in fractions) {
-      final ts = (dur * frac).clamp(0.2, (dur - 0.3).clamp(0.2, dur));
-      String? tempImgPath;
-      try {
-        tempImgPath = await videoProcessor.captureSingleFrame(
+    Directory? tmpDir;
+    try {
+      tmpDir = await Directory.systemTemp.createTemp('yt_ai_');
+      const fractions = [0.15, 0.50, 0.85];
+      for (var i = 0; i < fractions.length; i++) {
+        final ts = (durationSeconds * fractions[i])
+            .clamp(0.2, (durationSeconds - 0.3).clamp(0.2, durationSeconds));
+        final outFile = '${tmpDir.path}/f_$i.jpg';
+        final captured = await videoProcessor.captureSingleFrame(
           inputPath: clipPath,
           timestampSeconds: ts,
           format: ScreenshotImageFormat.jpeg,
-          jpegQuality: 75,
+          jpegQuality: 70,
+          outputFilePath: outFile,
         );
-        final imgFile = File(tempImgPath);
+        final imgFile = File(captured);
         if (await imgFile.exists()) {
           final bytes = await imgFile.readAsBytes();
           if (bytes.length > 256) {
@@ -209,14 +260,13 @@ class GeminiMetadataService {
             });
           }
         }
-      } catch (_) {
-      } finally {
-        if (tempImgPath != null) {
-          try {
-            final f = File(tempImgPath);
-            if (await f.exists()) await f.delete();
-          } catch (_) {}
-        }
+      }
+    } catch (_) {
+    } finally {
+      if (tmpDir != null) {
+        try {
+          await tmpDir.delete(recursive: true);
+        } catch (_) {}
       }
     }
     return frames;

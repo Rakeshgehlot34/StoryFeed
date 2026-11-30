@@ -259,13 +259,9 @@ class YouTubeOAuthService {
     final client = HttpClient();
     try {
       final req = await client.postUrl(Uri.parse(url));
-      req.headers.contentType = ContentType(
-        'application',
-        'x-www-form-urlencoded',
-        charset: 'utf-8',
-      );
-      final encoded = Uri(queryParameters: fields).query;
-      req.write(encoded);
+      req.headers.contentType =
+          ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');
+      req.write(Uri(queryParameters: fields).query);
       final res = await req.close();
       final body = await res.transform(utf8.decoder).join();
       final decoded = jsonDecode(body);
@@ -288,8 +284,7 @@ class YouTubeOAuthService {
   ) async {
     req.response.statusCode = status;
     req.response.write(
-      '<html><body style="font-family:sans-serif;text-align:center;padding:32px">'
-      '<h2>$msg</h2></body></html>',
+      '<html><body style="font-family:sans-serif;text-align:center;padding:32px"><h2>$msg</h2></body></html>',
     );
     await req.response.close();
   }
