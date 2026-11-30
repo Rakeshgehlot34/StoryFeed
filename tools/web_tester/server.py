@@ -18,8 +18,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 
 # Directories
@@ -32,6 +34,11 @@ SAMPLES_DIR = BASE_DIR / "samples"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+
+# Asynchronous FFmpeg export job registry (eliminates long idle HTTP connections)
+JOBS_LOCK = threading.Lock()
+JOBS = {}
+JOB_TTL_SECONDS = 7200
 
 # Copy /tmp sample if it exists
 TMP_SAMPLE = Path("/tmp/test_video/source_23s.mp4")
@@ -66,7 +73,7 @@ FFMPEG = get_ffmpeg_path()
 FFPROBE = get_ffprobe_path()
 
 
-def probe_video(file_path):
+def probe_video(file_path, verify_tail=True):
     """Probes a video file using ffprobe and returns dictionary of metadata."""
     if not os.path.exists(file_path):
         return None
@@ -144,7 +151,7 @@ def probe_video(file_path):
     # Guard against truncated/incomplete video files (e.g. partial download or interrupted copy)
     is_truncated = False
     original_duration = duration
-    if duration > 5.0 and video_stream:
+    if verify_tail and duration > 5.0 and video_stream:
         chk_target = max(0.0, duration - 2.0)
         chk_cmd = [
             FFMPEG, "-v", "error", "-ss", f"{chk_target:.2f}",
@@ -628,6 +635,230 @@ def build_ffmpeg_command(
     return cmd
 
 
+def _parse_ffmpeg_out_time(val_str):
+    """Parses FFmpeg progress out_time (`HH:MM:SS.xxxxxx`) into seconds."""
+    parts = val_str.strip().split(":")
+    if len(parts) == 3:
+        try:
+            return float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
+        except ValueError:
+            return None
+    return None
+
+
+def _cleanup_expired_jobs():
+    now = time.time()
+    with JOBS_LOCK:
+        expired = [
+            jid for jid, job in JOBS.items()
+            if job.get("status") in ("done", "error") and (now - job.get("updated_at", now)) > JOB_TTL_SECONDS
+        ]
+        for jid in expired:
+            JOBS.pop(jid, None)
+
+
+def execute_single_clip_job(data, progress_cb=None):
+    """
+    Executes single-clip transcoding & validation. Shared by both synchronous
+    `/api/process_single` and resilient async `/api/process_single_start`.
+    Returns `(http_status_code, json_payload)`.
+    """
+    file_path = data.get("filepath")
+    if not file_path or not os.path.exists(file_path):
+        return 400, {"error": "Input file not found"}
+
+    mode = data.get("mode", "blur_background")
+    aspect_ratio = data.get("aspect_ratio", "9:16")
+    bg_color = data.get("bg_color", "black")
+    vertical_align = data.get("vertical_align", "center")
+    overlay_position = data.get("overlay_position", "top_center")
+    font_size = int(data.get("font_size", 52))
+
+    seg = data.get("segment", {})
+    idx = int(seg.get("index", 1))
+    start = float(seg.get("start", 0.0))
+    duration = float(seg.get("duration", 0.0))
+    total_clips = int(data.get("total_clips", 1))
+    total_parts = int(data.get("total_parts") or total_clips)
+    overlay_text = data.get("overlay_text")
+    if overlay_text is not None and str(overlay_text).strip() == "":
+        overlay_text = None
+
+    custom_base = data.get("custom_base_name") or Path(file_path).stem
+    base_name = re.sub(r'[^a-zA-Z0-9_-]', '_', custom_base)
+    timestamp = int(time.time())
+    pad_width = max(3, len(str(max(total_clips, total_parts))))
+
+    # Subfolder per video project: Movies/StoryFeed/[foldername]/[all_split_video]
+    folder_name = data.get("folder_name") or base_name
+    target_dir = OUTPUTS_DIR / folder_name
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    clip_name = f"{base_name}_part_{idx:0{pad_width}d}_{timestamp}.mp4"
+    out_clip_path = str(target_dir / clip_name)
+
+    audio_track_idx = data.get("audio_track_idx")
+    if audio_track_idx is not None:
+        audio_track_idx = int(audio_track_idx)
+    else:
+        source_meta = probe_video(file_path, verify_tail=False)
+        audio_track_idx = source_meta.get("default_audio_idx", 0) if source_meta else 0
+
+    resolution = data.get("resolution", "1080p")
+    resolved_overlay_text = resolve_overlay_text_tokens(
+        overlay_text, idx, total_parts, base_name
+    ) if overlay_text else None
+    temp_overlay_png = (
+        str(OUTPUTS_DIR / f".tmp_overlay_{idx}_{int(time.time() * 1000)}.png")
+        if resolved_overlay_text
+        else None
+    )
+
+    cmd = build_ffmpeg_command(
+        input_path=file_path,
+        output_path=out_clip_path,
+        start=start,
+        duration=duration,
+        mode=mode,
+        aspect_ratio=aspect_ratio,
+        bg_color=bg_color,
+        vertical_align=vertical_align,
+        overlay_text=overlay_text,
+        overlay_position=overlay_position,
+        font_size=font_size,
+        clip_idx=idx,
+        total_clips=total_clips,
+        total_parts=total_parts,
+        base_name=base_name,
+        overlay_png_path=temp_overlay_png,
+        audio_track_idx=audio_track_idx,
+        resolution=resolution
+    )
+
+    t0 = time.time()
+    stderr_text = ""
+    returncode = 0
+    try:
+        if progress_cb is not None:
+            cmd_progress = cmd[:-1] + ["-progress", "pipe:1", "-nostats", cmd[-1]]
+            proc = subprocess.Popen(
+                cmd_progress,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            stderr_lines = []
+
+            def _drain_stderr():
+                try:
+                    if proc.stderr is not None:
+                        for line in proc.stderr:
+                            stderr_lines.append(line)
+                except Exception:
+                    pass
+
+            err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+            err_thread.start()
+
+            cur_fps = None
+            cur_speed = None
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    line = raw_line.strip()
+                    if "=" not in line:
+                        continue
+                    key, val = line.split("=", 1)
+                    if key == "fps":
+                        cur_fps = val.strip()
+                    elif key == "speed":
+                        cur_speed = val.strip()
+                    elif key == "out_time":
+                        out_sec = _parse_ffmpeg_out_time(val)
+                        if out_sec is not None and duration > 0:
+                            pct = min(99, max(0, int((out_sec / duration) * 100)))
+                            progress_cb(pct, cur_fps, cur_speed)
+                    elif key == "out_time_us" and val.strip().isdigit() and duration > 0:
+                        out_sec = int(val.strip()) / 1_000_000.0
+                        pct = min(99, max(0, int((out_sec / duration) * 100)))
+                        progress_cb(pct, cur_fps, cur_speed)
+
+            returncode = proc.wait()
+            err_thread.join(timeout=3)
+            stderr_text = "".join(stderr_lines)
+        else:
+            res = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            stderr_text = res.stderr or ""
+    except subprocess.CalledProcessError as err:
+        returncode = err.returncode or 1
+        stderr_text = err.stderr or ""
+    finally:
+        if temp_overlay_png and os.path.exists(temp_overlay_png):
+            try:
+                os.remove(temp_overlay_png)
+            except Exception:
+                pass
+
+    if returncode != 0:
+        if (
+            "ended prematurely" in stderr_text
+            or "Output file is empty" in stderr_text
+            or "Invalid argument" in stderr_text
+            or "nothing was encoded" in stderr_text
+        ):
+            if os.path.exists(out_clip_path):
+                try:
+                    os.remove(out_clip_path)
+                except Exception:
+                    pass
+            return 200, {
+                "success": False,
+                "eof_reached": True,
+                "error": f"Source video ended at clip {idx}."
+            }
+        return 500, {
+            "error": f"FFmpeg processing failed on clip {idx}: {stderr_text[:300]}"
+        }
+
+    proc_time = round(time.time() - t0, 2)
+
+    clip_meta = probe_video(out_clip_path, verify_tail=False)
+    clip_file_size = os.path.getsize(out_clip_path) if os.path.exists(out_clip_path) else 0
+    if not clip_meta or not clip_meta.get("has_video") or clip_file_size < 2048:
+        if os.path.exists(out_clip_path):
+            try:
+                os.remove(out_clip_path)
+            except Exception:
+                pass
+        return 200, {
+            "success": False,
+            "eof_reached": True,
+            "error": f"Clip {idx} reached end of available media in source video."
+        }
+
+    clip_data = {
+        "index": idx,
+        "name": clip_name,
+        "start": start,
+        "duration": duration,
+        "resolution": f"{clip_meta['width']}x{clip_meta['height']}",
+        "aspect_ratio": clip_meta["aspect_ratio"],
+        "size_mb": clip_meta["size_mb"],
+        "has_video": clip_meta["has_video"],
+        "has_audio": clip_meta["has_audio"],
+        "video_codec": clip_meta["video_codec"],
+        "overlay_text": resolved_overlay_text,
+        "url": f"/api/video/{clip_name}",
+        "download_url": f"/api/download/{clip_name}",
+        "processing_time": f"{proc_time}s"
+    }
+
+    return 200, {
+        "success": True,
+        "clip": clip_data
+    }
+
+
 class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
@@ -679,15 +910,33 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/samples":
             samples = []
             seen = set()
-            for p in list(PROJECT_DIR.glob("*.mp4")) + list(SAMPLES_DIR.glob("*.mp4")) + list(Path("/tmp/test_video").glob("*.mp4")):
+            video_exts = (".mp4", ".mkv", ".mov", ".avi", ".webm")
+            candidate_files = (
+                list(PROJECT_DIR.glob("*.mp4"))
+                + list(SAMPLES_DIR.glob("*"))
+                + list(UPLOADS_DIR.glob("*"))
+                + list(Path("/tmp/test_video").glob("*.mp4"))
+            )
+            for p in candidate_files:
+                if not p.is_file() or p.name.startswith(".") or not p.name.lower().endswith(video_exts):
+                    continue
                 if str(p) in seen:
                     continue
                 seen.add(str(p))
-                meta = probe_video(p)
+                meta = probe_video(p, verify_tail=False)
                 if meta and meta.get("has_video"):
                     meta["sample_url"] = f"/api/video_raw?path={urllib.parse.quote(str(p))}"
                     samples.append(meta)
             self.send_json({"samples": samples})
+            return
+
+        if path == "/api/existing_clips":
+            self.handle_existing_clips(url)
+            return
+
+        if path.startswith("/api/job/"):
+            job_id = path[len("/api/job/"):]
+            self.handle_job_status(job_id)
             return
 
         if path.startswith("/api/video/"):
@@ -738,6 +987,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/plan":
             self.handle_plan()
+            return
+
+        if path == "/api/process_single_start":
+            self.handle_process_single_start()
             return
 
         if path == "/api/process_single":
@@ -839,148 +1092,146 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         })
 
     def handle_process_single(self):
-        """Processes a single clip segment and returns its metadata."""
+        """Processes a single clip segment synchronously and returns its metadata."""
+        data = self.read_json_body()
+        status_code, payload = execute_single_clip_job(data)
+        self.send_json(payload, status=status_code)
+
+    def handle_process_single_start(self):
+        """Starts a single clip transcode asynchronously and returns job_id immediately."""
         data = self.read_json_body()
         file_path = data.get("filepath")
         if not file_path or not os.path.exists(file_path):
             self.send_json({"error": "Input file not found"}, status=400)
             return
 
-        mode = data.get("mode", "blur_background")
-        aspect_ratio = data.get("aspect_ratio", "9:16")
-        bg_color = data.get("bg_color", "black")
-        vertical_align = data.get("vertical_align", "center")
-        overlay_position = data.get("overlay_position", "top_center")
-        font_size = int(data.get("font_size", 52))
+        _cleanup_expired_jobs()
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        with JOBS_LOCK:
+            JOBS[job_id] = {
+                "job_id": job_id,
+                "status": "running",
+                "progress": 0,
+                "fps": None,
+                "speed": None,
+                "started_at": now,
+                "updated_at": now,
+                "result": None,
+                "error": None,
+                "status_code": 200,
+            }
 
-        seg = data.get("segment", {})
-        idx = int(seg.get("index", 1))
-        start = float(seg.get("start", 0.0))
-        duration = float(seg.get("duration", 0.0))
-        total_clips = int(data.get("total_clips", 1))
-        total_parts = int(data.get("total_parts") or total_clips)
-        overlay_text = data.get("overlay_text")
-        if overlay_text is not None and str(overlay_text).strip() == "":
-            overlay_text = None
+        def _progress_cb(pct, fps_val, speed_val):
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if job is not None and job.get("status") == "running":
+                    job["progress"] = pct
+                    if fps_val:
+                        job["fps"] = fps_val
+                    if speed_val:
+                        job["speed"] = speed_val
+                    job["updated_at"] = time.time()
 
-        custom_base = data.get("custom_base_name") or Path(file_path).stem
-        base_name = re.sub(r'[^a-zA-Z0-9_-]', '_', custom_base)
-        timestamp = int(time.time())
-        pad_width = max(3, len(str(max(total_clips, total_parts))))
+        def _worker():
+            try:
+                status_code, payload = execute_single_clip_job(data, progress_cb=_progress_cb)
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        job["status_code"] = status_code
+                        job["updated_at"] = time.time()
+                        if status_code >= 400 or ("error" in payload and not payload.get("eof_reached")):
+                            job["status"] = "error"
+                            job["error"] = payload.get("error", "Transcoding failed")
+                            job["result"] = payload
+                        else:
+                            job["status"] = "done"
+                            job["progress"] = 100
+                            job["result"] = payload
+            except Exception as exc:
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        job["status"] = "error"
+                        job["status_code"] = 500
+                        job["error"] = str(exc)
+                        job["updated_at"] = time.time()
 
-        # Subfolder per video project: Movies/StoryFeed/[foldername]/[all_split_video]
-        folder_name = data.get("folder_name") or base_name
-        target_dir = OUTPUTS_DIR / folder_name
-        target_dir.mkdir(parents=True, exist_ok=True)
+        threading.Thread(target=_worker, daemon=True).start()
+        self.send_json({"success": True, "job_id": job_id}, status=202)
 
-        clip_name = f"{base_name}_part_{idx:0{pad_width}d}_{timestamp}.mp4"
-        out_clip_path = str(target_dir / clip_name)
+    def handle_job_status(self, job_id):
+        """Returns live status & FFmpeg telemetry for an async clip export job."""
+        with JOBS_LOCK:
+            job = JOBS.get(job_id)
+            snapshot = dict(job) if job is not None else None
 
-        audio_track_idx = data.get("audio_track_idx")
-        if audio_track_idx is not None:
-            audio_track_idx = int(audio_track_idx)
-        else:
-            source_meta = probe_video(file_path)
-            audio_track_idx = source_meta.get("default_audio_idx", 0) if source_meta else 0
-
-        resolution = data.get("resolution", "1080p")
-        resolved_overlay_text = resolve_overlay_text_tokens(
-            overlay_text, idx, total_parts, base_name
-        ) if overlay_text else None
-        temp_overlay_png = (
-            str(OUTPUTS_DIR / f".tmp_overlay_{idx}_{int(time.time() * 1000)}.png")
-            if resolved_overlay_text
-            else None
-        )
-
-        cmd = build_ffmpeg_command(
-            input_path=file_path,
-            output_path=out_clip_path,
-            start=start,
-            duration=duration,
-            mode=mode,
-            aspect_ratio=aspect_ratio,
-            bg_color=bg_color,
-            vertical_align=vertical_align,
-            overlay_text=overlay_text,
-            overlay_position=overlay_position,
-            font_size=font_size,
-            clip_idx=idx,
-            total_clips=total_clips,
-            total_parts=total_parts,
-            base_name=base_name,
-            overlay_png_path=temp_overlay_png,
-            audio_track_idx=audio_track_idx,
-            resolution=resolution
-        )
-
-        t0 = time.time()
-        try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
-        except subprocess.CalledProcessError as err:
-            stderr = err.stderr or ""
-            if "ended prematurely" in stderr or "Output file is empty" in stderr or "Invalid argument" in stderr or "nothing was encoded" in stderr:
-                if os.path.exists(out_clip_path):
-                    try:
-                        os.remove(out_clip_path)
-                    except Exception:
-                        pass
-                self.send_json({
-                    "success": False,
-                    "eof_reached": True,
-                    "error": f"Source video ended at clip {idx}."
-                }, status=200)
-                return
-
-            self.send_json({
-                "error": f"FFmpeg processing failed on clip {idx}: {stderr[:300]}"
-            }, status=500)
-            return
-        finally:
-            if temp_overlay_png and os.path.exists(temp_overlay_png):
-                try:
-                    os.remove(temp_overlay_png)
-                except Exception:
-                    pass
-
-        proc_time = round(time.time() - t0, 2)
-
-        clip_meta = probe_video(out_clip_path)
-        clip_file_size = os.path.getsize(out_clip_path) if os.path.exists(out_clip_path) else 0
-        if not clip_meta or not clip_meta.get("has_video") or clip_file_size < 2048:
-            if os.path.exists(out_clip_path):
-                try:
-                    os.remove(out_clip_path)
-                except Exception:
-                    pass
-            self.send_json({
-                "success": False,
-                "eof_reached": True,
-                "error": f"Clip {idx} reached end of available media in source video."
-            }, status=200)
+        if snapshot is None:
+            self.send_json({"error": "Job not found"}, status=404)
             return
 
-        clip_data = {
-            "index": idx,
-            "name": clip_name,
-            "start": start,
-            "duration": duration,
-            "resolution": f"{clip_meta['width']}x{clip_meta['height']}",
-            "aspect_ratio": clip_meta["aspect_ratio"],
-            "size_mb": clip_meta["size_mb"],
-            "has_video": clip_meta["has_video"],
-            "has_audio": clip_meta["has_audio"],
-            "video_codec": clip_meta["video_codec"],
-            "overlay_text": resolved_overlay_text,
-            "url": f"/api/video/{clip_name}",
-            "download_url": f"/api/download/{clip_name}",
-            "processing_time": f"{proc_time}s"
-        }
+        snapshot["elapsed_sec"] = round(time.time() - snapshot.get("started_at", time.time()), 1)
+        self.send_json(snapshot)
 
-        self.send_json({
-            "success": True,
-            "clip": clip_data
-        })
+    def handle_existing_clips(self, url):
+        """Lists already exported valid .mp4 clips inside OUTPUTS_DIR/<folder_name> for safe resume."""
+        query = urllib.parse.parse_qs(url.query)
+        folder_raw = (query.get("folder_name", [""])[0] or "").strip()
+        if not folder_raw:
+            self.send_json({"clips": []})
+            return
+
+        safe_folder = re.sub(r'[^a-zA-Z0-9_-]', '_', folder_raw)
+        target_dir = OUTPUTS_DIR / safe_folder
+        if not target_dir.exists() or not target_dir.is_dir():
+            self.send_json({"clips": []})
+            return
+
+        part_re = re.compile(r"_part_(\d+)(?:_\d+)?\.mp4$", re.IGNORECASE)
+        latest_by_idx = {}
+        for clip_path in target_dir.glob("*.mp4"):
+            if clip_path.name.startswith("."):
+                continue
+            m = part_re.search(clip_path.name)
+            if not m:
+                continue
+            idx = int(m.group(1))
+            try:
+                stat = clip_path.stat()
+            except OSError:
+                continue
+            if stat.st_size < 2048:
+                continue
+            prev = latest_by_idx.get(idx)
+            if prev is None or stat.st_mtime > prev[0]:
+                latest_by_idx[idx] = (stat.st_mtime, clip_path)
+
+        clips = []
+        for idx in sorted(latest_by_idx.keys()):
+            _, clip_path = latest_by_idx[idx]
+            clip_meta = probe_video(clip_path, verify_tail=False)
+            if not clip_meta or not clip_meta.get("has_video"):
+                continue
+            clips.append({
+                "index": idx,
+                "name": clip_path.name,
+                "start": 0.0,
+                "duration": clip_meta["duration"],
+                "resolution": f"{clip_meta['width']}x{clip_meta['height']}",
+                "aspect_ratio": clip_meta["aspect_ratio"],
+                "size_mb": clip_meta["size_mb"],
+                "has_video": True,
+                "has_audio": clip_meta["has_audio"],
+                "video_codec": clip_meta["video_codec"],
+                "overlay_text": None,
+                "url": f"/api/video/{clip_path.name}",
+                "download_url": f"/api/download/{clip_path.name}",
+                "processing_time": "saved",
+                "from_disk": True,
+            })
+
+        self.send_json({"success": True, "folder": safe_folder, "clips": clips})
 
     def handle_process(self):
         """Processes video splitting and 9:16 conversion."""
@@ -1115,13 +1366,16 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         range_header = self.headers.get("Range")
 
         if not range_header:
-            self.send_response(200)
-            self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(file_size))
-            self.send_header("Accept-Ranges", "bytes")
-            self.end_headers()
-            with open(file_path, "rb") as f:
-                shutil.copyfileobj(f, self.wfile)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(file_size))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                with open(file_path, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
             return
 
         # Parse range header
@@ -1140,22 +1394,25 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         chunk_size = end - start + 1
-        self.send_response(206)
-        self.send_header("Content-Type", "video/mp4")
-        self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-        self.send_header("Content-Length", str(chunk_size))
-        self.send_header("Accept-Ranges", "bytes")
-        self.end_headers()
+        try:
+            self.send_response(206)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(chunk_size))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
 
-        with open(file_path, "rb") as f:
-            f.seek(start)
-            bytes_left = chunk_size
-            while bytes_left > 0:
-                buf = f.read(min(bytes_left, 65536))
-                if not buf:
-                    break
-                self.wfile.write(buf)
-                bytes_left -= len(buf)
+            with open(file_path, "rb") as f:
+                f.seek(start)
+                bytes_left = chunk_size
+                while bytes_left > 0:
+                    buf = f.read(min(bytes_left, 65536))
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    bytes_left -= len(buf)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def download_file(self, file_path):
         file_size = file_path.stat().st_size
