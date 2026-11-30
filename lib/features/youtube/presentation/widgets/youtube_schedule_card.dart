@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../shared/widgets/section_card.dart';
 import '../../domain/models/youtube_publish_models.dart';
+import 'youtube_schedule_timing_row.dart';
 import 'youtube_studio_options_panel.dart';
 
 /// Card for configuring series context, video format (Shorts vs Standard Video),
@@ -98,76 +99,99 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     final c = widget.cadence;
     return SectionCard(
       title: 'AI Reach SEO & Schedule Cadence',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildSeriesAndNicheRow(c),
-          const SizedBox(height: AppTokens.spaceSm),
-          _buildFormatSelector(context, c),
-          const SizedBox(height: AppTokens.spaceSm),
-          _buildPublishModeChips(context, c),
-          if (c.publishMode.isScheduled) _buildScheduleTimingRow(context, c),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: const Text('Auto-Create & Link Series Playlist'),
-            value: c.autoCreatePlaylist,
-            onChanged: (v) =>
-                widget.onCadenceChanged(c.copyWith(autoCreatePlaylist: v)),
-          ),
-          YouTubeStudioOptionsPanel(
-            cadence: c,
-            onCadenceChanged: widget.onCadenceChanged,
-          ),
-          const SizedBox(height: AppTokens.spaceSm),
-          _buildActionButtons(),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < 340;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildSeriesAndNicheFields(c, isCompact),
+              const SizedBox(height: AppTokens.spaceSm),
+              _buildFormatSelector(context, c),
+              const SizedBox(height: AppTokens.spaceSm),
+              _buildPublishModeChips(context, c),
+              if (c.publishMode.isScheduled)
+                YouTubeScheduleTimingRow(
+                  cadence: c,
+                  intervalCtrl: _intervalCtrl,
+                  slotsCtrl: _slotsCtrl,
+                  isCompact: isCompact,
+                  onPickStart: () => _pickStartDateTime(context),
+                  onCadenceChanged: widget.onCadenceChanged,
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Auto-Create & Link Series Playlist'),
+                subtitle: const Text(
+                  'Links Parts 1..N together to boost watch-time',
+                ),
+                value: c.autoCreatePlaylist,
+                onChanged: (v) =>
+                    widget.onCadenceChanged(c.copyWith(autoCreatePlaylist: v)),
+              ),
+              YouTubeStudioOptionsPanel(
+                cadence: c,
+                onCadenceChanged: widget.onCadenceChanged,
+              ),
+              const SizedBox(height: AppTokens.spaceSm),
+              _buildActionButtons(isCompact),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildSeriesAndNicheRow(ScheduleCadenceConfig c) {
+  Widget _buildSeriesAndNicheFields(ScheduleCadenceConfig c, bool isCompact) {
+    final seriesField = TextField(
+      controller: _seriesCtrl,
+      decoration: const InputDecoration(
+        labelText: 'Series / Video Title',
+        isDense: true,
+      ),
+      onChanged: (v) => widget.onCadenceChanged(c.copyWith(seriesTitle: v)),
+    );
+    final nicheField = TextField(
+      controller: _nicheCtrl,
+      decoration: const InputDecoration(labelText: 'Niche', isDense: true),
+      onChanged: (v) => widget.onCadenceChanged(c.copyWith(niche: v)),
+    );
+    if (isCompact) {
+      return Column(
+        children: [
+          seriesField,
+          const SizedBox(height: AppTokens.spaceXs),
+          nicheField,
+        ],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          flex: 3,
-          child: TextField(
-            controller: _seriesCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Series / Video Title',
-              isDense: true,
-            ),
-            onChanged: (v) =>
-                widget.onCadenceChanged(c.copyWith(seriesTitle: v)),
-          ),
-        ),
+        Expanded(flex: 3, child: seriesField),
         const SizedBox(width: AppTokens.spaceSm),
-        Expanded(
-          flex: 2,
-          child: TextField(
-            controller: _nicheCtrl,
-            decoration:
-                const InputDecoration(labelText: 'Niche', isDense: true),
-            onChanged: (v) => widget.onCadenceChanged(c.copyWith(niche: v)),
-          ),
-        ),
+        Expanded(flex: 2, child: nicheField),
       ],
     );
   }
 
   Widget _buildFormatSelector(BuildContext context, ScheduleCadenceConfig c) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Video Format', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: AppTokens.spaceXs),
-        SegmentedButton<YouTubeVideoFormat>(
-          segments: YouTubeVideoFormat.values
-              .map((f) => ButtonSegment(value: f, label: Text(f.label)))
-              .toList(),
-          selected: {c.videoFormat},
-          onSelectionChanged: (s) =>
-              widget.onCadenceChanged(c.copyWith(videoFormat: s.first)),
+        Wrap(
+          spacing: AppTokens.spaceXs,
+          runSpacing: AppTokens.spaceXs,
+          children: YouTubeVideoFormat.values.map((f) {
+            return ChoiceChip(
+              label: Text(f.label),
+              selected: c.videoFormat == f,
+              onSelected: (_) =>
+                  widget.onCadenceChanged(c.copyWith(videoFormat: f)),
+            );
+          }).toList(),
         ),
         const SizedBox(height: AppTokens.spaceXs),
         Text(
@@ -203,91 +227,39 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     );
   }
 
-  Widget _buildScheduleTimingRow(
-    BuildContext context,
-    ScheduleCadenceConfig c,
-  ) {
-    final sl = c.startLocal;
-    final startLabel = '${sl.year}-${sl.month.toString().padLeft(2, '0')}-'
-        '${sl.day.toString().padLeft(2, '0')} '
-        '${sl.hour.toString().padLeft(2, '0')}:${sl.minute.toString().padLeft(2, '0')}';
-
-    return Padding(
-      padding: const EdgeInsets.only(top: AppTokens.spaceSm),
-      child: Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => _pickStartDateTime(context),
-              icon: const Icon(Icons.schedule_outlined, size: 18),
-              label: Text('Start: $startLabel'),
-            ),
-          ),
-          const SizedBox(width: AppTokens.spaceSm),
-          SizedBox(
-            width: 120,
-            child: c.publishMode == YouTubePublishMode.interval
-                ? TextField(
-                    controller: _intervalCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Gap Hrs',
-                      isDense: true,
-                    ),
-                    onChanged: (v) {
-                      final hrs = double.tryParse(v);
-                      if (hrs != null && hrs > 0) {
-                        widget.onCadenceChanged(c.copyWith(intervalHours: hrs));
-                      }
-                    },
-                  )
-                : TextField(
-                    controller: _slotsCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Daily HH:MM',
-                      isDense: true,
-                    ),
-                    onChanged: (v) {
-                      final list = v
-                          .split(',')
-                          .map((e) => e.trim())
-                          .where((e) => e.isNotEmpty)
-                          .toList();
-                      widget.onCadenceChanged(c.copyWith(dailySlots: list));
-                    },
-                  ),
-          ),
-        ],
-      ),
+  Widget _buildActionButtons(bool isCompact) {
+    final genBtn = FilledButton.icon(
+      onPressed: widget.isGeneratingAi ? null : widget.onGenerateAiAll,
+      icon: widget.isGeneratingAi
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.auto_awesome, size: 18),
+      label: Text(widget.isGeneratingAi ? 'Analyzing...' : 'Generate AI SEO'),
     );
-  }
+    final applyBtn = OutlinedButton.icon(
+      onPressed: widget.onApplySchedule,
+      icon: const Icon(Icons.update, size: 18),
+      label: const Text('Apply'),
+    );
 
-  Widget _buildActionButtons() {
+    if (isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          genBtn,
+          const SizedBox(height: AppTokens.spaceXs),
+          applyBtn,
+        ],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: widget.isGeneratingAi ? null : widget.onGenerateAiAll,
-            icon: widget.isGeneratingAi
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.auto_awesome, size: 18),
-            label: Text(
-              widget.isGeneratingAi ? 'Analyzing...' : 'Generate AI SEO',
-            ),
-          ),
-        ),
+        Expanded(child: genBtn),
         const SizedBox(width: AppTokens.spaceSm),
-        OutlinedButton.icon(
-          onPressed: widget.onApplySchedule,
-          icon: const Icon(Icons.update, size: 18),
-          label: const Text('Apply'),
-        ),
+        applyBtn,
       ],
     );
   }

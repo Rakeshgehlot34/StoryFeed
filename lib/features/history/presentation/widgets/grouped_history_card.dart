@@ -291,27 +291,28 @@ class _GroupedHistoryCardState extends State<GroupedHistoryCard> {
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   TextButton.icon(
                     icon: const Icon(Icons.folder_open_rounded, size: 18),
                     label: const Text('Open Folder'),
                     onPressed: () => _openFolder(context),
                   ),
-                  const Spacer(),
                   TextButton.icon(
                     icon: const Icon(Icons.share_rounded, size: 18),
                     label: const Text('Share All'),
                     onPressed: () => _shareAll(context),
                   ),
-                  if (split < total || converted < split) ...[
-                    const SizedBox(width: 8),
+                  if (split < total || converted < split)
                     FilledButton.tonalIcon(
                       icon: const Icon(Icons.play_arrow_rounded, size: 18),
                       label: const Text('Continue'),
                       onPressed: widget.onContinueProject,
                     ),
-                  ],
                 ],
               ),
             ),

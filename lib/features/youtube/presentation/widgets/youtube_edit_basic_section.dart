@@ -31,9 +31,6 @@ class YouTubeEditBasicSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final safeCat = YouTubeMetadataNormalizer.categories.containsKey(categoryId)
-        ? categoryId
-        : '24';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -63,59 +60,76 @@ class YouTubeEditBasicSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppTokens.spaceSm),
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: safeCat,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  isDense: true,
-                ),
-                items: YouTubeMetadataNormalizer.categories.entries
-                    .map(
-                      (e) => DropdownMenuItem(
-                        value: e.key,
-                        child: Text(
-                          '${e.key} - ${e.value}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) onCategoryChanged(v);
-                },
-              ),
-            ),
-            const SizedBox(width: AppTokens.spaceSm),
-            Expanded(
-              child: DropdownButtonFormField<YouTubeVideoFormat?>(
-                initialValue: formatOverride,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Format',
-                  isDense: true,
-                ),
-                items: [
-                  const DropdownMenuItem<YouTubeVideoFormat?>(
-                    value: null,
-                    child: Text('Use Queue Default'),
-                  ),
-                  ...YouTubeVideoFormat.values.map(
-                    (f) => DropdownMenuItem<YouTubeVideoFormat?>(
-                      value: f,
-                      child: Text(f.label, overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
+        LayoutBuilder(
+          builder: (_, constraints) {
+            final narrow = constraints.maxWidth < 300;
+            final catField = _buildCategoryDropdown();
+            final fmtField = _buildFormatDropdown();
+            if (narrow) {
+              return Column(
+                children: [
+                  catField,
+                  const SizedBox(height: AppTokens.spaceSm),
+                  fmtField,
                 ],
-                onChanged: onFormatChanged,
-              ),
-            ),
-          ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: catField),
+                const SizedBox(width: AppTokens.spaceSm),
+                Expanded(child: fmtField),
+              ],
+            );
+          },
         ),
       ],
+    );
+  }
+
+  Widget _buildCategoryDropdown() {
+    final safeCat = YouTubeMetadataNormalizer.categories.containsKey(categoryId)
+        ? categoryId
+        : '24';
+    return DropdownButtonFormField<String>(
+      initialValue: safeCat,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Category', isDense: true),
+      items: YouTubeMetadataNormalizer.categories.entries
+          .map(
+            (e) => DropdownMenuItem(
+              value: e.key,
+              child: Text(
+                '${e.key} - ${e.value}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: (v) {
+        if (v != null) onCategoryChanged(v);
+      },
+    );
+  }
+
+  Widget _buildFormatDropdown() {
+    return DropdownButtonFormField<YouTubeVideoFormat?>(
+      initialValue: formatOverride,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Format', isDense: true),
+      items: [
+        const DropdownMenuItem<YouTubeVideoFormat?>(
+          value: null,
+          child: Text('Use Queue Default', overflow: TextOverflow.ellipsis),
+        ),
+        ...YouTubeVideoFormat.values.map(
+          (f) => DropdownMenuItem<YouTubeVideoFormat?>(
+            value: f,
+            child: Text(f.label, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ],
+      onChanged: onFormatChanged,
     );
   }
 }

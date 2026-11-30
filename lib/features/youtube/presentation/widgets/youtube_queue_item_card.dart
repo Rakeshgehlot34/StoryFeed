@@ -69,8 +69,12 @@ class YouTubeQueueItemCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final badge = _statusColors(context);
     final fmtLabel = item.resolveIsShort(cadence) ? 'SHORT' : 'VIDEO';
-    final thumbNote = item.customThumbnailPath.isNotEmpty ? ' • Thumb' : '';
-    final aiNote = item.effectiveSyntheticMedia(cadence) ? ' • AI-Disc' : '';
+    final flags = <String>[
+      if (item.customThumbnailPath.isNotEmpty) 'Thumb',
+      if (item.effectiveSyntheticMedia(cadence)) 'AI-Disc',
+      if (item.pinnedComment.isNotEmpty) 'Comment',
+    ];
+    final extra = flags.isEmpty ? '' : ' • ${flags.join(' • ')}';
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
@@ -91,6 +95,7 @@ class YouTubeQueueItemCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Checkbox(
                   value: item.selected,
@@ -110,32 +115,42 @@ class YouTubeQueueItemCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '[$fmtLabel] ${_formatVisibility()} • ${item.tags.length} tags$thumbNote$aiNote',
+                        '[$fmtLabel] ${_formatVisibility()} • ${item.tags.length} tags$extra',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
                 ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: badge.bg,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  ),
-                  child: Text(
-                    badge.label,
-                    style: TextStyle(
-                      color: badge.fg,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
+                const SizedBox(width: AppTokens.spaceXs),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badge.bg,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      ),
+                      child: Text(
+                        badge.label,
+                        style: TextStyle(
+                          color: badge.fg,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  tooltip: 'Edit Clip Studio Metadata',
-                  onPressed: onEdit,
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      tooltip: 'Edit Clip Studio Metadata',
+                      onPressed: onEdit,
+                    ),
+                  ],
                 ),
               ],
             ),

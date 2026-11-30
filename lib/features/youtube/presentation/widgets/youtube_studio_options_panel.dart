@@ -42,14 +42,24 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
         style: Theme.of(context).textTheme.titleSmall,
       ),
       children: [
-        _buildCategoryDropdown(c),
-        const SizedBox(height: AppTokens.spaceSm),
-        _buildLanguagesRow(c),
-        const SizedBox(height: AppTokens.spaceSm),
-        _buildLicenseDropdown(c),
-        const SizedBox(height: AppTokens.spaceSm),
-        _buildRecordingDateRow(context, c),
-        ..._buildComplianceSwitches(c),
+        LayoutBuilder(
+          builder: (ctx, constraints) {
+            final compact = constraints.maxWidth < 330;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildCategoryDropdown(c),
+                const SizedBox(height: AppTokens.spaceSm),
+                _buildLanguagesFields(c, compact),
+                const SizedBox(height: AppTokens.spaceSm),
+                _buildLicenseDropdown(c),
+                const SizedBox(height: AppTokens.spaceSm),
+                _buildRecordingDateRow(ctx, c),
+                ..._buildComplianceSwitches(c),
+              ],
+            );
+          },
+        ),
       ],
     );
   }
@@ -61,6 +71,7 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
             : '24';
     return DropdownButtonFormField<String>(
       initialValue: safeCat,
+      isExpanded: true,
       decoration: const InputDecoration(
         labelText: 'Default Category',
         isDense: true,
@@ -69,7 +80,10 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
           .map(
             (e) => DropdownMenuItem(
               value: e.key,
-              child: Text('${e.key} - ${e.value}'),
+              child: Text(
+                '${e.key} - ${e.value}',
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           )
           .toList(),
@@ -79,24 +93,31 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
     );
   }
 
-  Widget _buildLanguagesRow(ScheduleCadenceConfig c) {
+  Widget _buildLanguagesFields(ScheduleCadenceConfig c, bool compact) {
+    final titleLang = _buildLangDropdown(
+      'Title/Desc Lang',
+      c.language,
+      (v) => onCadenceChanged(c.copyWith(language: v)),
+    );
+    final audioLang = _buildLangDropdown(
+      'Audio Language',
+      c.defaultAudioLanguage,
+      (v) => onCadenceChanged(c.copyWith(defaultAudioLanguage: v)),
+    );
+    if (compact) {
+      return Column(
+        children: [
+          titleLang,
+          const SizedBox(height: AppTokens.spaceSm),
+          audioLang,
+        ],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          child: _buildLangDropdown(
-            'Title/Desc Lang',
-            c.language,
-            (v) => onCadenceChanged(c.copyWith(language: v)),
-          ),
-        ),
+        Expanded(child: titleLang),
         const SizedBox(width: AppTokens.spaceSm),
-        Expanded(
-          child: _buildLangDropdown(
-            'Audio Language',
-            c.defaultAudioLanguage,
-            (v) => onCadenceChanged(c.copyWith(defaultAudioLanguage: v)),
-          ),
-        ),
+        Expanded(child: audioLang),
       ],
     );
   }
@@ -104,9 +125,15 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
   Widget _buildLicenseDropdown(ScheduleCadenceConfig c) {
     return DropdownButtonFormField<YouTubeLicenseType>(
       initialValue: c.licenseType,
+      isExpanded: true,
       decoration: const InputDecoration(labelText: 'License', isDense: true),
       items: YouTubeLicenseType.values
-          .map((l) => DropdownMenuItem(value: l, child: Text(l.label)))
+          .map(
+            (l) => DropdownMenuItem(
+              value: l,
+              child: Text(l.label, overflow: TextOverflow.ellipsis),
+            ),
+          )
           .toList(),
       onChanged: (v) {
         if (v != null) onCadenceChanged(c.copyWith(licenseType: v));
@@ -118,27 +145,43 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
     BuildContext context,
     ScheduleCadenceConfig c,
   ) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      title: const Text('Recording Date (Optional)'),
-      subtitle: Text(c.recordingDate.isEmpty ? 'Not set' : c.recordingDate),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (c.recordingDate.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.clear, size: 18),
-              tooltip: 'Clear recording date',
-              onPressed: () => onCadenceChanged(c.copyWith(recordingDate: '')),
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppTokens.spaceSm,
+      runSpacing: AppTokens.spaceXs,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Recording Date (Optional)',
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.calendar_today_outlined, size: 16),
-            label: const Text('Pick Date'),
-            onPressed: () => _pickRecordingDate(context),
-          ),
-        ],
-      ),
+            Text(
+              c.recordingDate.isEmpty ? 'Not set' : c.recordingDate,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (c.recordingDate.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.clear, size: 18),
+                tooltip: 'Clear recording date',
+                onPressed: () =>
+                    onCadenceChanged(c.copyWith(recordingDate: '')),
+              ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.calendar_today_outlined, size: 16),
+              label: const Text('Pick Date'),
+              onPressed: () => _pickRecordingDate(context),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -187,6 +230,7 @@ class YouTubeStudioOptionsPanel extends StatelessWidget {
         : 'en';
     return DropdownButtonFormField<String>(
       initialValue: resolved,
+      isExpanded: true,
       decoration: InputDecoration(labelText: label, isDense: true),
       items: YouTubeMetadataNormalizer.languages.entries
           .map(

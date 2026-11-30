@@ -62,7 +62,8 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final connected = widget.channelInfo != null;
+    final channel = widget.channelInfo;
+    final connected = channel != null;
 
     return Card(
       elevation: 0,
@@ -76,36 +77,12 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.video_settings_rounded, color: cs.primary, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'YouTube Studio & Gemini AI',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    connected ? 'Connected' : 'Not Connected',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: connected ? Colors.green : cs.error,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
+            _buildHeader(theme, cs, connected),
+            const SizedBox(height: 6),
             Text(
               connected
-                  ? 'Channel: ${widget.channelInfo!.channelTitle}'
-                  : 'Connect YouTube via Google OAuth to publish & schedule clips automatically.',
+                  ? 'Channel: ${channel.channelTitle}'
+                  : 'Connect YouTube via Google OAuth to publish & schedule clips.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: cs.onSurfaceVariant,
               ),
@@ -114,8 +91,8 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
             TextField(
               controller: _clientIdCtrl,
               decoration: const InputDecoration(
-                labelText:
-                    'Google OAuth Client ID (Loopback Desktop/Installed)',
+                labelText: 'Google OAuth Client ID',
+                helperText: 'Desktop / Installed Loopback Client ID',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
@@ -125,48 +102,89 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
               controller: _geminiKeyCtrl,
               obscureText: true,
               decoration: const InputDecoration(
-                labelText:
-                    'Gemini API Key (Optional — offline fallback works too)',
+                labelText: 'Gemini API Key (Optional)',
+                helperText: 'Smart offline SEO template works without a key',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  icon: widget.isConnecting
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.link_rounded, size: 16),
-                  label: Text(connected ? 'Reconnect' : 'Connect YouTube'),
-                  onPressed: widget.isConnecting
-                      ? null
-                      : () => widget.onConnect(_clientIdCtrl.text.trim()),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.save_outlined, size: 16),
-                  label: const Text('Save Keys'),
-                  onPressed: () => widget.onSaveKeys(
-                    _clientIdCtrl.text.trim(),
-                    _geminiKeyCtrl.text.trim(),
-                  ),
-                ),
-                if (connected)
-                  TextButton(
-                    onPressed: widget.onDisconnect,
-                    child: const Text('Disconnect'),
-                  ),
-              ],
-            ),
+            _buildActions(connected),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme, ColorScheme cs, bool connected) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.spaceBetween,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.video_settings_rounded, color: cs.primary, size: 20),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'YouTube Studio & Gemini AI',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Chip(
+          visualDensity: VisualDensity.compact,
+          label: Text(
+            connected ? 'Connected' : 'Not Connected',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: connected ? Colors.green : cs.error,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActions(bool connected) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilledButton.icon(
+          icon: widget.isConnecting
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.link_rounded, size: 16),
+          label: Text(connected ? 'Reconnect' : 'Connect YouTube'),
+          onPressed: widget.isConnecting
+              ? null
+              : () => widget.onConnect(_clientIdCtrl.text.trim()),
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.save_outlined, size: 16),
+          label: const Text('Save Keys'),
+          onPressed: () => widget.onSaveKeys(
+            _clientIdCtrl.text.trim(),
+            _geminiKeyCtrl.text.trim(),
+          ),
+        ),
+        if (connected)
+          TextButton(
+            onPressed: widget.onDisconnect,
+            child: const Text('Disconnect'),
+          ),
+      ],
     );
   }
 }

@@ -15,6 +15,7 @@ import '../../../../core/validation/validators/select_video_validator.dart';
 import '../../../../shared/services/app_messenger.dart';
 import '../../../../shared/widgets/info_banner.dart';
 import '../../../../shared/widgets/primary_button.dart';
+import '../../../output/domain/models/exported_clip.dart';
 import '../../../output/presentation/controllers/output_controller.dart';
 import '../../../processing/domain/filter_graph_builder.dart';
 import '../../../processing/presentation/controllers/processing_controller.dart';
@@ -558,11 +559,38 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
 
     final selectedCount = partItems.where((i) => i.isSelected).length;
     final totalCount = plan.totalParts;
+    final processedClips = partItems
+        .where((p) => p.isProcessed && p.outputPath != null)
+        .map(
+          (p) => ExportedClip(
+            path: p.outputPath ?? '',
+            fileName: p.formattedName,
+            partIndex: p.index,
+            totalParts: totalCount,
+            duration:
+                Duration(milliseconds: (p.durationSeconds * 1000).round()),
+            sizeInBytes: 0,
+            createdAt: DateTime.now(),
+          ),
+        )
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Plan Review'),
         actions: [
+          if (processedClips.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.rocket_launch_outlined),
+              tooltip: 'AI & Publish ${processedClips.length} Saved Clips',
+              onPressed: () => context.push(
+                AppRoutes.youtubePublish,
+                extra: <String, Object?>{
+                  'clips': processedClips,
+                  'baseName': plan.baseName,
+                },
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Reset to auto-suggested plan',
@@ -751,8 +779,10 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
               ),
             ],
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            runSpacing: 2,
             children: [
               TextButton(
                 style: TextButton.styleFrom(

@@ -82,55 +82,86 @@ class YouTubeEditStudioSection extends StatelessWidget {
         style: Theme.of(context).textTheme.labelLarge,
       ),
       children: [
-        _buildLangRow(),
-        const SizedBox(height: AppTokens.spaceSm),
-        _buildVisibilityAndPublishRow(),
-        const SizedBox(height: AppTokens.spaceSm),
-        _buildLicenseAndDateRow(context),
-        _checkTile('Made for Kids (COPPA)', madeForKids, onMadeForKidsChanged),
-        _checkTile(
-          'Altered / Synthetic Content (AI)',
-          containsSyntheticMedia,
-          onSyntheticMediaChanged,
-        ),
-        _checkTile(
-          'Paid Promotion / Sponsorship',
-          hasPaidPromotion,
-          onPaidPromotionChanged,
-        ),
-        _checkTile('Allow Embedding', embeddable, onEmbeddableChanged),
-        _checkTile(
-          'Show Public Stats / Likes',
-          publicStatsViewable,
-          onPublicStatsChanged,
-        ),
-        _checkTile(
-          'Notify Subscribers',
-          notifySubscribers,
-          onNotifySubsChanged,
+        LayoutBuilder(
+          builder: (ctx, constraints) {
+            final narrow = constraints.maxWidth < 300;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _responsivePair(
+                  _langDropdown(
+                    'Title Lang',
+                    defaultLanguage,
+                    onDefaultLanguageChanged,
+                  ),
+                  _langDropdown(
+                    'Audio Lang',
+                    defaultAudioLanguage,
+                    onAudioLanguageChanged,
+                  ),
+                  narrow,
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                _responsivePair(
+                  _visibilityDropdown(),
+                  _publishAtField(),
+                  narrow,
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                _buildLicenseAndDate(ctx, narrow),
+                _checkTile(
+                  'Made for Kids (COPPA)',
+                  madeForKids,
+                  onMadeForKidsChanged,
+                ),
+                _checkTile(
+                  'Altered / Synthetic Content (AI)',
+                  containsSyntheticMedia,
+                  onSyntheticMediaChanged,
+                ),
+                _checkTile(
+                  'Paid Promotion / Sponsorship',
+                  hasPaidPromotion,
+                  onPaidPromotionChanged,
+                ),
+                _checkTile(
+                  'Allow Embedding',
+                  embeddable,
+                  onEmbeddableChanged,
+                ),
+                _checkTile(
+                  'Show Public Stats / Likes',
+                  publicStatsViewable,
+                  onPublicStatsChanged,
+                ),
+                _checkTile(
+                  'Notify Subscribers',
+                  notifySubscribers,
+                  onNotifySubsChanged,
+                ),
+              ],
+            );
+          },
         ),
       ],
     );
   }
 
-  Widget _buildLangRow() {
+  Widget _responsivePair(Widget first, Widget second, bool narrow) {
+    if (narrow) {
+      return Column(
+        children: [
+          first,
+          const SizedBox(height: AppTokens.spaceSm),
+          second,
+        ],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          child: _langDropdown(
-            'Title Lang',
-            defaultLanguage,
-            onDefaultLanguageChanged,
-          ),
-        ),
+        Expanded(child: first),
         const SizedBox(width: AppTokens.spaceSm),
-        Expanded(
-          child: _langDropdown(
-            'Audio Lang',
-            defaultAudioLanguage,
-            onAudioLanguageChanged,
-          ),
-        ),
+        Expanded(child: second),
       ],
     );
   }
@@ -161,75 +192,93 @@ class YouTubeEditStudioSection extends StatelessWidget {
     );
   }
 
-  Widget _buildVisibilityAndPublishRow() {
-    return Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<YouTubePublishMode?>(
-            initialValue: publishModeOverride,
-            isExpanded: true,
-            decoration:
-                const InputDecoration(labelText: 'Visibility', isDense: true),
-            items: [
-              const DropdownMenuItem<YouTubePublishMode?>(
-                value: null,
-                child: Text('Use Queue Default'),
-              ),
-              ...YouTubePublishMode.values.map(
-                (m) => DropdownMenuItem<YouTubePublishMode?>(
-                  value: m,
-                  child: Text(m.label, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ],
-            onChanged: onPublishModeChanged,
-          ),
+  Widget _visibilityDropdown() {
+    return DropdownButtonFormField<YouTubePublishMode?>(
+      initialValue: publishModeOverride,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Visibility', isDense: true),
+      items: [
+        const DropdownMenuItem<YouTubePublishMode?>(
+          value: null,
+          child: Text('Use Queue Default', overflow: TextOverflow.ellipsis),
         ),
-        const SizedBox(width: AppTokens.spaceSm),
-        Expanded(
-          child: TextField(
-            controller: publishAtController,
-            decoration: const InputDecoration(
-              labelText: 'Publish UTC ISO',
-              hintText: '2026-12-01T14:00:00Z',
-              isDense: true,
-            ),
+        ...YouTubePublishMode.values.map(
+          (m) => DropdownMenuItem<YouTubePublishMode?>(
+            value: m,
+            child: Text(m.label, overflow: TextOverflow.ellipsis),
           ),
         ),
       ],
+      onChanged: onPublishModeChanged,
     );
   }
 
-  Widget _buildLicenseAndDateRow(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<YouTubeLicenseType?>(
-            initialValue: licenseOverride,
-            isExpanded: true,
-            decoration:
-                const InputDecoration(labelText: 'License', isDense: true),
-            items: [
-              const DropdownMenuItem<YouTubeLicenseType?>(
-                value: null,
-                child: Text('Use Default'),
-              ),
-              ...YouTubeLicenseType.values.map(
-                (l) => DropdownMenuItem<YouTubeLicenseType?>(
-                  value: l,
-                  child: Text(l.label, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ],
-            onChanged: onLicenseChanged,
+  Widget _publishAtField() {
+    return TextField(
+      controller: publishAtController,
+      decoration: const InputDecoration(
+        labelText: 'Publish UTC ISO',
+        hintText: '2026-12-01T14:00:00Z',
+        isDense: true,
+      ),
+    );
+  }
+
+  Widget _buildLicenseAndDate(BuildContext context, bool narrow) {
+    final licenseField = DropdownButtonFormField<YouTubeLicenseType?>(
+      initialValue: licenseOverride,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'License', isDense: true),
+      items: [
+        const DropdownMenuItem<YouTubeLicenseType?>(
+          value: null,
+          child: Text('Use Default', overflow: TextOverflow.ellipsis),
+        ),
+        ...YouTubeLicenseType.values.map(
+          (l) => DropdownMenuItem<YouTubeLicenseType?>(
+            value: l,
+            child: Text(l.label, overflow: TextOverflow.ellipsis),
           ),
         ),
-        const SizedBox(width: AppTokens.spaceSm),
+      ],
+      onChanged: onLicenseChanged,
+    );
+    final dateControl = Wrap(
+      spacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
         OutlinedButton.icon(
           icon: const Icon(Icons.event_outlined, size: 16),
-          label: Text(recordingDate.isEmpty ? 'Rec Date' : recordingDate),
+          label: Text(
+            recordingDate.isEmpty ? 'Rec Date' : recordingDate,
+            overflow: TextOverflow.ellipsis,
+          ),
           onPressed: () => _pickRecDate(context),
         ),
+        if (recordingDate.isNotEmpty)
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.clear, size: 18),
+            tooltip: 'Clear recording date',
+            onPressed: () => onRecordingDateChanged(''),
+          ),
+      ],
+    );
+    if (narrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          licenseField,
+          const SizedBox(height: AppTokens.spaceXs),
+          dateControl,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: licenseField),
+        const SizedBox(width: AppTokens.spaceSm),
+        dateControl,
       ],
     );
   }

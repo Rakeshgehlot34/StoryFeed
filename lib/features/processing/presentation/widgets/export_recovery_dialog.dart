@@ -27,6 +27,7 @@ class ExportRecoveryDialog extends StatelessWidget {
     final hasPart = failedPartIndex != null && failedPartIndex! > 0;
 
     return AlertDialog(
+      scrollable: true,
       icon: Icon(
         Icons.error_outline_rounded,
         size: 40,

@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_tokens.dart';
 import '../../domain/models/youtube_publish_models.dart';
 import 'youtube_edit_basic_section.dart';
+import 'youtube_edit_dialog_frame.dart';
 import 'youtube_edit_studio_section.dart';
 import 'youtube_thumbnail_picker_row.dart';
 
-/// Complete YouTube Studio per-clip editor supporting live byte/char counters,
+/// Responsive YouTube Studio per-clip editor supporting live char counters,
 /// custom thumbnail picker + FFmpeg auto-frame extraction, and per-clip AI regen.
 class YouTubeEditItemDialog extends StatefulWidget {
   final YouTubePublishItem item;
@@ -184,67 +185,49 @@ class _YouTubeEditItemDialogState extends State<YouTubeEditItemDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Row(
+    return YouTubeEditDialogFrame(
+      partIndex: widget.item.partIndex,
+      canRegenerateAi: widget.onRegenerateAi != null,
+      isRegenerating: _isRegenerating,
+      onRegenerateAi: _handleRegenerateAi,
+      onCancel: () => Navigator.of(context).pop(),
+      onSave: _handleSave,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: Text('Part ${widget.item.partIndex} Metadata')),
-          if (widget.onRegenerateAi != null)
-            TextButton.icon(
-              onPressed: _isRegenerating ? null : _handleRegenerateAi,
-              icon: const Icon(Icons.auto_awesome, size: 16),
-              label: Text(_isRegenerating ? 'Wait...' : 'Regen AI'),
+          YouTubeEditBasicSection(
+            titleCtrl: _titleCtrl,
+            descCtrl: _descCtrl,
+            tagsCtrl: _tagsCtrl,
+            categoryId: _categoryId,
+            formatOverride: _formatOverride,
+            tagsCharBudget: _tagsCharBudget(),
+            onFieldsChanged: () => setState(() {}),
+            onCategoryChanged: (v) => setState(() => _categoryId = v),
+            onFormatChanged: (v) => setState(() => _formatOverride = v),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          YouTubeThumbnailPickerRow(
+            thumbPath: _thumbPath,
+            isExtracting: _isExtractingThumb,
+            onExtractAutoThumb:
+                widget.onExtractAutoThumb != null ? _handleExtractThumb : null,
+            onPickImage: _handlePickThumbImage,
+            onClear: () => setState(() => _thumbPath = ''),
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          TextField(
+            controller: _pinnedCtrl,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'First / Pinned Comment Hook',
+              isDense: true,
             ),
+          ),
+          _buildAdvancedSection(),
         ],
       ),
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              YouTubeEditBasicSection(
-                titleCtrl: _titleCtrl,
-                descCtrl: _descCtrl,
-                tagsCtrl: _tagsCtrl,
-                categoryId: _categoryId,
-                formatOverride: _formatOverride,
-                tagsCharBudget: _tagsCharBudget(),
-                onFieldsChanged: () => setState(() {}),
-                onCategoryChanged: (v) => setState(() => _categoryId = v),
-                onFormatChanged: (v) => setState(() => _formatOverride = v),
-              ),
-              const SizedBox(height: AppTokens.spaceSm),
-              YouTubeThumbnailPickerRow(
-                thumbPath: _thumbPath,
-                isExtracting: _isExtractingThumb,
-                onExtractAutoThumb: widget.onExtractAutoThumb != null
-                    ? _handleExtractThumb
-                    : null,
-                onPickImage: _handlePickThumbImage,
-                onClear: () => setState(() => _thumbPath = ''),
-              ),
-              const SizedBox(height: AppTokens.spaceSm),
-              TextField(
-                controller: _pinnedCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'First / Pinned Comment Hook',
-                  isDense: true,
-                ),
-              ),
-              _buildAdvancedSection(),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _handleSave, child: const Text('Save')),
-      ],
     );
   }
 

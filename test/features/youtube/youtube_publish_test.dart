@@ -612,5 +612,101 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'Renders without overflow on 320dp compact phone at 1.6x font and uses 2-pane tablet layout at 900dp',
+      (tester) async {
+        final clips = [
+          ExportedClip(
+            path: '/movies/clip_001.mp4',
+            fileName: 'clip_001.mp4',
+            partIndex: 1,
+            totalParts: 1,
+            duration: const Duration(seconds: 60),
+            sizeInBytes: 1024,
+            createdAt: DateTime(2026, 11, 30),
+          ),
+        ];
+
+        // 1. Compact narrow phone (320x640) with 1.6x font scaling.
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(1.6),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: YouTubePublishScreen(
+                initialClips: clips,
+                seriesBaseName: 'NarrowPhoneTest',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Expand Studio Options on narrow width to confirm zero Dropdown/Switch overflows.
+        final mainScroll = find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        );
+        final studioHeader = find.text(
+          'YouTube Studio Options (Category, AI, License)',
+        );
+        await tester.scrollUntilVisible(
+          studioHeader,
+          200,
+          scrollable: mainScroll.first,
+        );
+        await tester.ensureVisible(studioHeader);
+        await tester.pumpAndSettle();
+        await tester.tap(studioHeader);
+        await tester.pumpAndSettle();
+
+        // Open Edit Dialog & expand Advanced Studio Options on 320dp width.
+        final editBtnFinder = find.byIcon(Icons.edit_outlined);
+        await tester.scrollUntilVisible(
+          editBtnFinder,
+          200,
+          scrollable: mainScroll.first,
+        );
+        await tester.ensureVisible(editBtnFinder.first);
+        await tester.pumpAndSettle();
+        await tester.tap(editBtnFinder.first);
+        await tester.pumpAndSettle();
+
+        final dialogScroll = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final advTile = find.text('Advanced Studio Options & Disclosures');
+        await tester.drag(dialogScroll.first, const Offset(0, -350));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(advTile);
+        await tester.pumpAndSettle();
+        await tester.tap(advTile);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        // 2. Wide tablet (900x800) shows both setup panel and queue side-by-side simultaneously.
+        tester.view.physicalSize = const Size(900, 800);
+        await tester.pumpAndSettle();
+        expect(find.text('YouTube Studio & Gemini AI'), findsOneWidget);
+        expect(
+          find.text('Publish Queue (1 clips • 0 scheduled)'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

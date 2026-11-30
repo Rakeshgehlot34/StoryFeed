@@ -80,11 +80,21 @@ class SectionMessagesPanel extends StatelessWidget {
               segments: const [
                 ButtonSegment<OverlayCombineMode>(
                   value: OverlayCombineMode.together,
-                  label: Text('Show Both (Top + Bottom)'),
+                  label: Text(
+                    'Show Both (Top + Bottom)',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 ButtonSegment<OverlayCombineMode>(
                   value: OverlayCombineMode.replace,
-                  label: Text('Replace Part Label'),
+                  label: Text(
+                    'Replace Part Label',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
               selected: {overlaySpec.combineMode},

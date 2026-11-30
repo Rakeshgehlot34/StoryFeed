@@ -49,7 +49,12 @@ class ResultsScreen extends ConsumerWidget {
             icon: const Icon(Icons.rocket_launch_outlined),
             tooltip: 'AI Metadata & Schedule to YouTube',
             onPressed: () {
-              final currentClips = clipsAsync.valueOrNull ?? const [];
+              final currentClips = _resolveEffectiveClips(
+                clipsAsync.valueOrNull ?? const [],
+                partItems,
+                plan?.totalParts ??
+                    (partItems.isNotEmpty ? partItems.length : 0),
+              );
               if (currentClips.isEmpty) return;
               context.push(
                 AppRoutes.youtubePublish,
@@ -63,7 +68,14 @@ class ResultsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.share_outlined),
             tooltip: 'Share all clips',
-            onPressed: () => _shareAll(clipsAsync.valueOrNull ?? []),
+            onPressed: () => _shareAll(
+              _resolveEffectiveClips(
+                clipsAsync.valueOrNull ?? const [],
+                partItems,
+                plan?.totalParts ??
+                    (partItems.isNotEmpty ? partItems.length : 0),
+              ),
+            ),
           ),
         ],
       ),
@@ -77,26 +89,12 @@ class ResultsScreen extends ConsumerWidget {
           final totalPartsCount = plan?.totalParts ??
               (partItems.isNotEmpty ? partItems.length : clips.length);
 
-          // Resolve effective clips: if directory listing returned empty (e.g. due to SAF Tree URI restrictions
-          // or folder layout subfolders), fall back seamlessly to verified processed parts so user never sees "0 clips".
-          final effectiveClips = clips.isNotEmpty
-              ? clips
-              : partItems
-                  .where((p) => p.isProcessed && p.outputPath != null)
-                  .map(
-                    (p) => ExportedClip(
-                      path: p.outputPath!,
-                      fileName: p.formattedName,
-                      partIndex: p.index,
-                      totalParts: totalPartsCount,
-                      duration: Duration(
-                        milliseconds: (p.durationSeconds * 1000).toInt(),
-                      ),
-                      sizeInBytes: 0,
-                      createdAt: DateTime.now(),
-                    ),
-                  )
-                  .toList();
+          // Resolve effective clips cleanly across direct, SAF, or part-item states.
+          final effectiveClips = _resolveEffectiveClips(
+            clips,
+            partItems,
+            totalPartsCount,
+          );
 
           if (effectiveClips.isEmpty && partItems.isEmpty) {
             return EmptyState(
@@ -637,5 +635,28 @@ class ResultsScreen extends ConsumerWidget {
     ref.read(videoPickerControllerProvider.notifier).clear();
     ref.read(splitConfigControllerProvider.notifier).resetForNewVideo();
     context.go(AppRoutes.create);
+  }
+
+  List<ExportedClip> _resolveEffectiveClips(
+    List<ExportedClip> clips,
+    List<PartItem> partItems,
+    int totalPartsCount,
+  ) {
+    if (clips.isNotEmpty) return clips;
+    return [
+      for (final p in partItems)
+        if (p.isProcessed && p.outputPath != null)
+          ExportedClip(
+            path: p.outputPath ?? '',
+            fileName: p.formattedName,
+            partIndex: p.index,
+            totalParts:
+                totalPartsCount > 0 ? totalPartsCount : partItems.length,
+            duration:
+                Duration(milliseconds: (p.durationSeconds * 1000).round()),
+            sizeInBytes: 0,
+            createdAt: DateTime.now(),
+          ),
+    ];
   }
 }

@@ -22,6 +22,7 @@ class YouTubeRecoveryDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return AlertDialog(
+      scrollable: true,
       icon: Icon(Icons.cloud_off_rounded, size: 38, color: cs.error),
       title: Text('Upload Issue at Part $failedPartIndex'),
       content: Text(
