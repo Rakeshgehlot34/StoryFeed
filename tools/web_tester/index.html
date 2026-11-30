@@ -1119,6 +1119,21 @@
              STEP 1: SELECT VIDEO SCREEN (SelectVideoScreen)
              ================================================================== -->
         <div class="screen-view active" id="viewStep1">
+          <!-- Session Resume Card (Appears automatically if previous session or failed task exists) -->
+          <div class="m3-card" id="resumeSessionCard" style="display: none; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.42);">
+            <div style="display: flex; align-items: flex-start; gap: 10px;">
+              <span style="font-size: 20px;">⚡</span>
+              <div style="flex: 1; min-width: 0;">
+                <div style="font-weight: 700; font-size: 13px; color: #93C5FD;" id="resumeSessionTitle">Unfinished Export Found</div>
+                <div style="font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-top: 2px;" id="resumeSessionDesc"></div>
+                <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+                  <button type="button" id="btnResumeLastSession" style="background: #2563EB; border: none; color: white; font-size: 11.5px; font-weight: 700; padding: 7px 12px; border-radius: 8px; cursor: pointer;">🔄 Resume From Last Issue</button>
+                  <button type="button" id="btnDiscardLastSession" style="background: transparent; border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); font-size: 11px; font-weight: 600; padding: 7px 10px; border-radius: 8px; cursor: pointer;">Discard</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="m3-card">
             <div class="empty-picker-box" id="emptyPickerBtn">
               <div class="empty-picker-circle">
@@ -1416,7 +1431,7 @@
               Auto: Adds Part badge only if video splits into 2+ parts.
             </div>
 
-            <!-- Overlay Safe Position, Template & Last-Part Message -->
+            <!-- Overlay Safe Position, Template, Parts 1->Second-Last & Last-Part Message -->
             <div id="overlayOptionsBlock" style="margin-top: 12px;">
               <div id="autoTemplateBlock" style="margin-bottom: 10px;">
                 <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Default Part Template:</div>
@@ -1424,20 +1439,62 @@
                 <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant); margin-top: 3px;">Tokens: {n}, {total}, {name}</div>
               </div>
 
-              <!-- Optional End / Last Split Custom Message -->
+              <!-- Toggle 1: Parts 1 to Second-Last Message ("To Be Continued...") -->
               <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
-                <div style="font-size: 11px; font-weight: 700; color: var(--md-sys-color-on-surface); margin-bottom: 4px;">Last Split Message (Optional):</div>
-                <div style="display: flex; gap: 6px; align-items: center;">
-                  <input type="text" id="lastPartMessageInput" placeholder="e.g. The End (shown on final clip)" style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
-                  <button type="button" id="clearLastPartMsgBtn" title="Clear end message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+                <div class="m3-switch-tile" style="padding: 0; margin: 0; border: none;">
+                  <div class="switch-info-col">
+                    <div class="switch-title" style="font-size: 11.5px;">Parts 1 ➔ Second-Last Message</div>
+                    <div class="switch-desc" style="font-size: 10px;">Turn ON to add e.g. "To Be Continued..."; turn OFF to skip.</div>
+                  </div>
+                  <label class="m3-switch">
+                    <input type="checkbox" id="enableMidPartsMsgSwitch">
+                    <span class="m3-switch-track"></span>
+                  </label>
                 </div>
-                <div class="choice-chips-wrap" id="lastPartQuickChips" style="margin-top: 6px;">
-                  <div class="m3-choice-chip" data-msg="The End">The End</div>
-                  <div class="m3-choice-chip" data-msg="Part {n}/{total} • The End">Part {n}/{total} • The End</div>
-                  <div class="m3-choice-chip" data-msg="To Be Continued...">To Be Continued...</div>
+                <div id="midPartsMsgBody" style="display: none; margin-top: 8px;">
+                  <div style="display: flex; gap: 6px; align-items: center;">
+                    <input type="text" id="midPartsMessageInput" value="To Be Continued..." placeholder="e.g. To Be Continued..." style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
+                    <button type="button" id="clearMidPartsMsgBtn" title="Clear middle parts message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+                  </div>
+                  <div class="choice-chips-wrap" id="midPartsQuickChips" style="margin-top: 6px;">
+                    <div class="m3-choice-chip selected" data-msg="To Be Continued...">To Be Continued...</div>
+                    <div class="m3-choice-chip" data-msg="Part {n}/{total} • To Be Continued...">Part {n}/{total} • To Be Continued...</div>
+                    <div class="m3-choice-chip" data-msg="Wait for Next Part!">Wait for Next Part!</div>
+                  </div>
                 </div>
-                <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant); margin-top: 5px;">
-                  💡 Set messages for <b>any specific clip</b> (first, middle, or last) in the next step (Review Split Plan).
+              </div>
+
+              <!-- Toggle 2: Last Part Message ("The End") -->
+              <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
+                <div class="m3-switch-tile" style="padding: 0; margin: 0; border: none;">
+                  <div class="switch-info-col">
+                    <div class="switch-title" style="font-size: 11.5px;">Final / Last Part Message</div>
+                    <div class="switch-desc" style="font-size: 10px;">Turn ON to add "The End" on final split; turn OFF to skip.</div>
+                  </div>
+                  <label class="m3-switch">
+                    <input type="checkbox" id="enableLastPartMsgSwitch">
+                    <span class="m3-switch-track"></span>
+                  </label>
+                </div>
+                <div id="lastPartMsgBody" style="display: none; margin-top: 8px;">
+                  <div style="display: flex; gap: 6px; align-items: center;">
+                    <input type="text" id="lastPartMessageInput" value="The End" placeholder="e.g. The End (shown on final clip)" style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
+                    <button type="button" id="clearLastPartMsgBtn" title="Clear end message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+                  </div>
+                  <div class="choice-chips-wrap" id="lastPartQuickChips" style="margin-top: 6px;">
+                    <div class="m3-choice-chip selected" data-msg="The End">The End</div>
+                    <div class="m3-choice-chip" data-msg="Part {n}/{total} • The End">Part {n}/{total} • The End</div>
+                    <div class="m3-choice-chip" data-msg="Thanks for Watching!">Thanks for Watching!</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Combine vs Replace Mode (when Part Labels + Custom Section Messages are both active) -->
+              <div id="customMsgCombineBlock" style="display: none; margin-bottom: 10px;">
+                <div style="font-size: 11px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Custom Message Style:</div>
+                <div class="m3-segmented-row" id="customMsgCombineSegmented">
+                  <div class="m3-segment-item selected" data-combine="together">Show Both (Top + Bottom)</div>
+                  <div class="m3-segment-item" data-combine="replace">Replace Part Label</div>
                 </div>
               </div>
 
@@ -1462,9 +1519,15 @@
               <!-- Live Badge Preview -->
               <div style="margin-top: 10px; background: rgba(0, 0, 0, 0.3); border: 1px dashed var(--md-sys-color-outline-variant); border-radius: 10px; padding: 12px; text-align: center;">
                 <div style="font-size: 10px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;" id="badgePreviewLabel">LIVE OVERLAY BADGE PREVIEW:</div>
-                <div style="display: inline-flex; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 20px; padding: 8px 24px; max-width: 100%;">
-                  <span id="badgePreviewText" style="color: white; font-weight: 700; font-size: 15px; letter-spacing: 0.5px; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">Part 1/20</span>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;">
+                  <div style="display: inline-flex; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 20px; padding: 7px 20px; max-width: 100%;">
+                    <span id="badgePreviewText" style="color: white; font-weight: 700; font-size: 15px; letter-spacing: 0.5px; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">Part 1/20</span>
+                  </div>
+                  <div id="badgeSecondaryPreviewWrap" style="display: none; align-items: center; justify-content: center; background: rgba(15, 17, 26, 0.85); border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 20px; padding: 5px 16px; max-width: 100%;">
+                    <span id="badgeSecondaryPreviewText" style="color: #FCD34D; font-weight: 700; font-size: 12px;">To Be Continued...</span>
+                  </div>
                 </div>
+                <div id="badgeEndSummaryHint" style="display: none; font-size: 10px; color: #86EFAC; margin-top: 6px;"></div>
               </div>
             </div>
           </div>
@@ -1766,6 +1829,24 @@
         </div>
       </div>
 
+      <!-- Export Failure / Resume-From-Failed-Task Modal -->
+      <div class="m3-dialog-overlay" id="exportRecoveryModal">
+        <div class="m3-dialog-card" style="max-width: 370px; padding: 20px;">
+          <div class="m3-dialog-title" style="color: #FCA5A5;">
+            <span>⚠️</span>
+            <span id="recoveryModalTitle">Issue at Part 1</span>
+          </div>
+          <div class="m3-dialog-msg" id="recoveryModalMsg" style="margin-bottom: 14px; font-size: 12px;">
+            An error occurred while processing this clip.
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button type="button" class="m3-filled-button" id="recoveryRetryHereBtn">🔄 Retry &amp; Continue From This Part</button>
+            <button type="button" class="m3-outlined-button" id="recoverySkipAndNextBtn">⏭️ Skip This Part &amp; Continue Next</button>
+            <button type="button" class="m3-outlined-button" id="recoveryReviewPlanBtn" style="opacity: 0.85;">📋 Back to Plan Review</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Material 3 Error / Notice Dialog Modal -->
       <div class="m3-dialog-overlay" id="m3DialogOverlay">
         <div class="m3-dialog-card">
@@ -1822,14 +1903,19 @@
     let selectedFontSize = 52;
 
     let plannedSegments = [];
-    let partOverlayOverrides = {}; // partIndex -> { visibility: 'default'|'show'|'hide', customMessage: string, fromEndShortcut?: boolean }
+    let partOverlayOverrides = {}; // partIndex -> { visibility: 'default'|'show'|'hide', customMessage: string }
     let existingDiskClipsMap = {}; // partIndex -> saved clip metadata on disk
     let resumedFromExisting = false;
+    let lastFailedPartIndex = null;
+    let midPartsMsgEnabled = false;
+    let lastPartMsgEnabled = false;
+    let customMsgCombineMode = 'together'; // 'together' | 'replace'
     let lastPlannedVideoPath = null;
     let editingPartIndex = null;
     let modalVisibility = 'default';
     let exportedClips = [];
     let currentResultIdx = 0;
+    const SESSION_STORAGE_KEY = 'storyfeed_web_session_v1';
 
     let exportTimer = null;
     let exportStartTime = 0;
@@ -1915,7 +2001,8 @@
         .catch(e => log(`Upload error: ${e}`, 'error'));
     }
 
-    function setSourceVideo(meta) {
+    function setSourceVideo(meta, options = {}) {
+      const preserveSession = Boolean(options && options.preserveSession);
       activeVideoMeta = meta;
       activeVideoPath = meta.filepath;
 
@@ -1925,7 +2012,9 @@
       document.getElementById('metaAspect').textContent = meta.aspect_ratio;
       
       const audioStreams = meta.audio_streams || [];
-      selectedAudioTrackIdx = meta.default_audio_idx || 0;
+      if (!preserveSession) {
+        selectedAudioTrackIdx = meta.default_audio_idx || 0;
+      }
       if (audioStreams.length > 0) {
         const curStream = audioStreams[selectedAudioTrackIdx] || audioStreams[0];
         document.getElementById('metaAudio').textContent = `${curStream.language.toUpperCase()} (Stereo Safe)`;
@@ -1949,6 +2038,7 @@
             chip.classList.add('selected');
             selectedAudioTrackIdx = stream.audio_index;
             document.getElementById('metaAudio').textContent = `${stream.language.toUpperCase()} (Stereo Safe)`;
+            saveSessionCheckpoint();
             log(`Audio Track selected: ${stream.title} (downmixing to stereo)`, 'info');
           });
           audioChips.appendChild(chip);
@@ -1964,23 +2054,22 @@
       const playerTrim = document.getElementById('trimVideoPlayer');
       playerTrim.src = meta.sample_url;
 
-      // Initialize trim range
-      trimStartSec = 0.0;
-      trimEndSec = meta.duration;
+      // Initialize trim range (unless preserving resumed session bounds)
       document.getElementById('trimStartRange').max = meta.duration;
-      document.getElementById('trimStartRange').value = 0;
       document.getElementById('trimEndRange').max = meta.duration;
-      document.getElementById('trimEndRange').value = meta.duration;
-      updateTrimLabels();
-
-      // Custom base name default & reset per-video overlay overrides
-      document.getElementById('customBaseNameInput').value = meta.filename.split('.')[0];
-      if (lastPlannedVideoPath !== meta.filepath) {
-        partOverlayOverrides = {};
-        document.getElementById('lastPartMessageInput').value = '';
-        document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(c => c.classList.remove('selected'));
-        updateBadgePreview();
+      if (!preserveSession) {
+        trimStartSec = 0.0;
+        trimEndSec = meta.duration;
+        document.getElementById('customBaseNameInput').value = meta.filename.split('.')[0];
+        if (lastPlannedVideoPath !== meta.filepath) {
+          partOverlayOverrides = {};
+          lastFailedPartIndex = null;
+          updateBadgePreview();
+        }
       }
+      document.getElementById('trimStartRange').value = trimStartSec;
+      document.getElementById('trimEndRange').value = trimEndSec;
+      updateTrimLabels();
 
       // Handle truncated / partial file detection
       const truncCard = document.getElementById('truncatedFileCard');
@@ -1996,6 +2085,7 @@
 
       document.getElementById('videoPreviewCard').style.display = 'block';
       document.getElementById('btnToStep2').disabled = false;
+      if (!preserveSession) saveSessionCheckpoint();
       log(`Active source video set: ${meta.filename}`, 'info');
     }
 
@@ -2471,33 +2561,254 @@
       const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
       const ov = partOverlayOverrides[partIdx] || { visibility: 'default', customMessage: '' };
       const customMsg = (ov.customMessage || '').trim();
+      const midMsg = midPartsMsgEnabled ? (document.getElementById('midPartsMessageInput').value || '').trim() : '';
+      const lastMsg = lastPartMsgEnabled ? (document.getElementById('lastPartMessageInput').value || '').trim() : '';
 
+      // 1. Explicit per-part Hide in Plan Review denies everything on this part
       if (ov.visibility === 'hide') {
-        return { rawTemplate: null, resolvedText: null, source: 'hidden' };
+        return {
+          rawTemplate: null,
+          secondaryTemplate: null,
+          resolvedPrimary: null,
+          resolvedSecondary: null,
+          resolvedText: null,
+          source: 'hidden',
+        };
       }
+
+      // 2. Explicit per-part Custom Message edited in Plan Review modal
       if (customMsg.length > 0) {
+        const resPrim = substituteOverlayTokens(customMsg, partIdx, totalParts);
         return {
           rawTemplate: customMsg,
-          resolvedText: substituteOverlayTokens(customMsg, partIdx, totalParts),
+          secondaryTemplate: null,
+          resolvedPrimary: resPrim,
+          resolvedSecondary: null,
+          resolvedText: resPrim,
           source: 'custom',
         };
       }
-      if (ov.visibility === 'show') {
+
+      // Determine project-level part label template (respecting per-part Show or Step 3 mode)
+      const shouldShowPartLabel =
+        (ov.visibility === 'show') ||
+        (overlayMode === 'always') ||
+        (overlayMode === 'auto' && totalParts > 1);
+      const partLabelTpl = shouldShowPartLabel ? tpl : null;
+
+      // 3. Step 3 Mid-Parts (1 .. total - 1) & Final/Last Part optional messages
+      let sectionMsg = null;
+      if (partIdx === totalParts && lastMsg.length > 0) {
+        sectionMsg = lastMsg;
+      } else if (partIdx < totalParts && totalParts >= 2 && midMsg.length > 0) {
+        sectionMsg = midMsg;
+      }
+
+      if (sectionMsg) {
+        if (partLabelTpl && customMsgCombineMode === 'together') {
+          const resPrim = substituteOverlayTokens(partLabelTpl, partIdx, totalParts);
+          const resSec = substituteOverlayTokens(sectionMsg, partIdx, totalParts);
+          return {
+            rawTemplate: partLabelTpl,
+            secondaryTemplate: sectionMsg,
+            resolvedPrimary: resPrim,
+            resolvedSecondary: resSec,
+            resolvedText: `${resPrim} • ${resSec}`,
+            source: 'custom',
+          };
+        }
+        const resSingle = substituteOverlayTokens(sectionMsg, partIdx, totalParts);
         return {
-          rawTemplate: tpl,
-          resolvedText: substituteOverlayTokens(tpl, partIdx, totalParts),
+          rawTemplate: sectionMsg,
+          secondaryTemplate: null,
+          resolvedPrimary: resSingle,
+          resolvedSecondary: null,
+          resolvedText: resSingle,
+          source: 'custom',
+        };
+      }
+
+      if (partLabelTpl) {
+        const resPrim = substituteOverlayTokens(partLabelTpl, partIdx, totalParts);
+        return {
+          rawTemplate: partLabelTpl,
+          secondaryTemplate: null,
+          resolvedPrimary: resPrim,
+          resolvedSecondary: null,
+          resolvedText: resPrim,
           source: 'template',
         };
       }
-      if (overlayMode === 'always' || (overlayMode === 'auto' && totalParts > 1)) {
-        return {
-          rawTemplate: tpl,
-          resolvedText: substituteOverlayTokens(tpl, partIdx, totalParts),
-          source: 'template',
-        };
-      }
-      return { rawTemplate: null, resolvedText: null, source: 'none' };
+
+      return {
+        rawTemplate: null,
+        secondaryTemplate: null,
+        resolvedPrimary: null,
+        resolvedSecondary: null,
+        resolvedText: null,
+        source: 'none',
+      };
     }
+
+    // Session Checkpoint Persistence (prevents starting over if browser reloads or export/parse fails)
+    function saveSessionCheckpoint() {
+      if (!activeVideoPath || !activeVideoMeta) return;
+      try {
+        const snapshot = {
+          filepath: activeVideoPath,
+          filename: activeVideoMeta.filename,
+          trimStartSec,
+          trimEndSec,
+          selectedPresetDur,
+          selectedCanvasRatio,
+          selectedResolution,
+          isCropToFill,
+          verticalAlign,
+          backgroundFillType,
+          solidColorHex,
+          selectedAudioTrackIdx,
+          overlayMode,
+          overlayPosition,
+          overlayTemplate: document.getElementById('overlayTemplateInput').value,
+          selectedFontSize,
+          midPartsMsgEnabled,
+          midPartsMessage: document.getElementById('midPartsMessageInput').value,
+          lastPartMsgEnabled,
+          lastPartMessage: document.getElementById('lastPartMessageInput').value,
+          customMsgCombineMode,
+          customBaseName: document.getElementById('customBaseNameInput').value,
+          mergeRemainder: document.getElementById('mergeRemainderToggle').checked,
+          partOverlayOverrides,
+          lastFailedPartIndex,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(snapshot));
+      } catch (_) {}
+    }
+
+    function clearSessionCheckpoint() {
+      try {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch (_) {}
+      const card = document.getElementById('resumeSessionCard');
+      if (card) card.style.display = 'none';
+    }
+
+    function applySavedStateToControls(saved) {
+      trimStartSec = Number(saved.trimStartSec ?? 0);
+      trimEndSec = Number(saved.trimEndSec ?? (activeVideoMeta?.duration || 23));
+      selectedPresetDur = Number(saved.selectedPresetDur ?? 0);
+      selectedCanvasRatio = saved.selectedCanvasRatio || '9:16';
+      selectedResolution = saved.selectedResolution || '1080p';
+      isCropToFill = Boolean(saved.isCropToFill);
+      verticalAlign = saved.verticalAlign || 'center';
+      backgroundFillType = saved.backgroundFillType || 'blur';
+      solidColorHex = saved.solidColorHex || '#000000';
+      selectedAudioTrackIdx = Number(saved.selectedAudioTrackIdx ?? 0);
+      overlayMode = saved.overlayMode || 'auto';
+      overlayPosition = saved.overlayPosition || 'top_center';
+      selectedFontSize = Number(saved.selectedFontSize ?? 52);
+      midPartsMsgEnabled = Boolean(saved.midPartsMsgEnabled);
+      lastPartMsgEnabled = Boolean(saved.lastPartMsgEnabled);
+      customMsgCombineMode = saved.customMsgCombineMode || 'together';
+      partOverlayOverrides = saved.partOverlayOverrides || {};
+      lastFailedPartIndex = saved.lastFailedPartIndex || null;
+      lastPlannedVideoPath = saved.filepath;
+
+      if (saved.overlayTemplate != null) {
+        document.getElementById('overlayTemplateInput').value = saved.overlayTemplate;
+      }
+      if (saved.customBaseName != null) {
+        document.getElementById('customBaseNameInput').value = saved.customBaseName;
+      }
+      document.getElementById('mergeRemainderToggle').checked = saved.mergeRemainder !== false;
+
+      // Sync Step 3 chips and switches visually
+      document.querySelectorAll('#splitDurationChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', parseInt(c.getAttribute('data-dur')) === selectedPresetDur);
+      });
+      document.querySelectorAll('#canvasRatioChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-ratio') === selectedCanvasRatio);
+      });
+      document.querySelectorAll('#resolutionQualityChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-res') === selectedResolution);
+      });
+      document.getElementById('cropToFillCheck').checked = isCropToFill;
+      document.querySelectorAll('#verticalAlignSegmented .m3-segment-item').forEach(s => {
+        s.classList.toggle('selected', s.getAttribute('data-align') === verticalAlign);
+      });
+      document.querySelectorAll('#bgTypeChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-bg') === backgroundFillType);
+      });
+      document.getElementById('solidColorSwatches').style.display = (backgroundFillType === 'solid') ? 'flex' : 'none';
+      document.querySelectorAll('.color-swatch-circle').forEach(s => {
+        s.classList.toggle('selected', s.getAttribute('data-color') === solidColorHex);
+      });
+      document.querySelectorAll('#overlayModeSegmented .m3-segment-item').forEach(s => {
+        s.classList.toggle('selected', s.getAttribute('data-mode') === overlayMode);
+      });
+      document.getElementById('autoTemplateBlock').style.display = (overlayMode === 'never') ? 'none' : 'block';
+      document.querySelectorAll('#overlayPositionChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-pos') === overlayPosition);
+      });
+      document.querySelectorAll('#overlayFontSizeChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', parseInt(c.getAttribute('data-size')) === selectedFontSize);
+      });
+
+      document.getElementById('enableMidPartsMsgSwitch').checked = midPartsMsgEnabled;
+      document.getElementById('midPartsMsgBody').style.display = midPartsMsgEnabled ? 'block' : 'none';
+      if (saved.midPartsMessage != null) document.getElementById('midPartsMessageInput').value = saved.midPartsMessage;
+
+      document.getElementById('enableLastPartMsgSwitch').checked = lastPartMsgEnabled;
+      document.getElementById('lastPartMsgBody').style.display = lastPartMsgEnabled ? 'block' : 'none';
+      if (saved.lastPartMessage != null) document.getElementById('lastPartMessageInput').value = saved.lastPartMessage;
+
+      document.querySelectorAll('#customMsgCombineSegmented .m3-segment-item').forEach(s => {
+        s.classList.toggle('selected', s.getAttribute('data-combine') === customMsgCombineMode);
+      });
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+    }
+
+    (function checkAndShowSavedSessionBanner() {
+      try {
+        const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved || !saved.filepath) return;
+
+        fetch('/api/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filepath: saved.filepath }),
+        })
+          .then(r => r.json())
+          .then(res => {
+            if (!res.success || !res.metadata) return;
+            const card = document.getElementById('resumeSessionCard');
+            const titleEl = document.getElementById('resumeSessionTitle');
+            const descEl = document.getElementById('resumeSessionDesc');
+            const btnResume = document.getElementById('btnResumeLastSession');
+            const btnDiscard = document.getElementById('btnDiscardLastSession');
+            if (!card) return;
+
+            titleEl.textContent = `Resume Previous Task: ${res.metadata.filename}`;
+            descEl.textContent = saved.lastFailedPartIndex
+              ? `Last stopped/failed at Part ${saved.lastFailedPartIndex}. Click Resume to pick up cleanly from Part ${saved.lastFailedPartIndex}.`
+              : `Saved plan/settings (${saved.customBaseName || res.metadata.filename}). Click Resume to continue from saved clips.`;
+            card.style.display = 'block';
+
+            btnResume.onclick = async () => {
+              setSourceVideo(res.metadata, { preserveSession: true });
+              applySavedStateToControls(saved);
+              card.style.display = 'none';
+              await calculatePlanAndOpenStep4({ autoResumeFromPart: saved.lastFailedPartIndex || null });
+            };
+            btnDiscard.onclick = () => clearSessionCheckpoint();
+          })
+          .catch(() => {});
+      } catch (_) {}
+    })();
 
     // Step 3: Overlay Mode Segmented
     document.querySelectorAll('#overlayModeSegmented .m3-segment-item').forEach(seg => {
@@ -2505,16 +2816,16 @@
         document.querySelectorAll('#overlayModeSegmented .m3-segment-item').forEach(s => s.classList.remove('selected'));
         seg.classList.add('selected');
         overlayMode = seg.getAttribute('data-mode');
-        // Keep Safe Zone Position, Font Size, and Last-Part Custom Message visible even when auto-numbering is Never
         document.getElementById('autoTemplateBlock').style.display = (overlayMode === 'never') ? 'none' : 'block';
         if (overlayMode === 'auto') {
           document.getElementById('overlayModeDesc').textContent = 'Auto: Adds Part badge only if video splits into 2+ parts.';
         } else if (overlayMode === 'always') {
           document.getElementById('overlayModeDesc').textContent = 'Always: Adds Part badge to every clip, including single clips.';
         } else {
-          document.getElementById('overlayModeDesc').textContent = 'Never: No automatic part numbers (custom part messages still render).';
+          document.getElementById('overlayModeDesc').textContent = 'Never: No automatic part numbers (enabled custom messages still render).';
         }
         updateBadgePreview();
+        saveSessionCheckpoint();
         log(`Overlay Mode: ${overlayMode}`, 'info');
       });
     });
@@ -2525,6 +2836,7 @@
         document.querySelectorAll('#overlayPositionChips .m3-choice-chip').forEach(c => c.classList.remove('selected'));
         chip.classList.add('selected');
         overlayPosition = chip.getAttribute('data-pos');
+        saveSessionCheckpoint();
         log(`Overlay Position: ${overlayPosition}`, 'info');
       });
     });
@@ -2536,63 +2848,169 @@
         chip.classList.add('selected');
         selectedFontSize = parseInt(chip.getAttribute('data-size'));
         updateBadgePreview();
+        saveSessionCheckpoint();
         log(`Overlay Font Size selected: ${selectedFontSize}px`, 'info');
       });
     });
 
-    document.getElementById('overlayTemplateInput').addEventListener('input', updateBadgePreview);
-    document.getElementById('customBaseNameInput').addEventListener('input', updateBadgePreview);
+    document.getElementById('overlayTemplateInput').addEventListener('input', () => {
+      updateBadgePreview();
+      saveSessionCheckpoint();
+    });
+    document.getElementById('customBaseNameInput').addEventListener('input', () => {
+      updateBadgePreview();
+      saveSessionCheckpoint();
+    });
 
-    // Step 3: Optional Last Split Custom Message
+    // Step 3: Explicit Add/Deny Switches & Quick Chips for Parts 1->Second-Last & Last Part
+    const midPartsSwitchEl = document.getElementById('enableMidPartsMsgSwitch');
+    const midPartsInputEl = document.getElementById('midPartsMessageInput');
+    const lastPartSwitchEl = document.getElementById('enableLastPartMsgSwitch');
     const lastPartInputEl = document.getElementById('lastPartMessageInput');
-    function syncLastPartQuickChipsHighlight() {
-      const val = lastPartInputEl.value.trim();
-      document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(chip => {
-        chip.classList.toggle('selected', chip.getAttribute('data-msg') === val);
+
+    function syncSectionQuickChipsHighlight() {
+      const midVal = midPartsInputEl.value.trim();
+      document.querySelectorAll('#midPartsQuickChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-msg') === midVal);
+      });
+      const lastVal = lastPartInputEl.value.trim();
+      document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-msg') === lastVal);
       });
     }
 
-    lastPartInputEl.addEventListener('input', () => {
-      syncLastPartQuickChipsHighlight();
+    midPartsSwitchEl.addEventListener('change', () => {
+      midPartsMsgEnabled = midPartsSwitchEl.checked;
+      document.getElementById('midPartsMsgBody').style.display = midPartsMsgEnabled ? 'block' : 'none';
+      if (midPartsMsgEnabled && !midPartsInputEl.value.trim()) {
+        midPartsInputEl.value = 'To Be Continued...';
+      }
+      syncSectionQuickChipsHighlight();
       updateBadgePreview();
+      saveSessionCheckpoint();
+      log(`Parts 1 -> Second-Last Message: ${midPartsMsgEnabled ? 'ENABLED (' + midPartsInputEl.value.trim() + ')' : 'DISABLED (Skipped)'}`, 'info');
+    });
+
+    lastPartSwitchEl.addEventListener('change', () => {
+      lastPartMsgEnabled = lastPartSwitchEl.checked;
+      document.getElementById('lastPartMsgBody').style.display = lastPartMsgEnabled ? 'block' : 'none';
+      if (lastPartMsgEnabled && !lastPartInputEl.value.trim()) {
+        lastPartInputEl.value = 'The End';
+      }
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+      log(`Final / Last Part Message: ${lastPartMsgEnabled ? 'ENABLED (' + lastPartInputEl.value.trim() + ')' : 'DISABLED (Skipped)'}`, 'info');
+    });
+
+    midPartsInputEl.addEventListener('input', () => {
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+    });
+
+    lastPartInputEl.addEventListener('input', () => {
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+    });
+
+    document.getElementById('clearMidPartsMsgBtn').addEventListener('click', () => {
+      midPartsInputEl.value = '';
+      midPartsSwitchEl.checked = false;
+      midPartsMsgEnabled = false;
+      document.getElementById('midPartsMsgBody').style.display = 'none';
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+      log('Denied / removed Parts 1 -> Second-Last message.', 'info');
     });
 
     document.getElementById('clearLastPartMsgBtn').addEventListener('click', () => {
       lastPartInputEl.value = '';
-      syncLastPartQuickChipsHighlight();
+      lastPartSwitchEl.checked = false;
+      lastPartMsgEnabled = false;
+      document.getElementById('lastPartMsgBody').style.display = 'none';
+      syncSectionQuickChipsHighlight();
       updateBadgePreview();
-      log('Cleared Last Split custom message.', 'info');
+      saveSessionCheckpoint();
+      log('Denied / removed Final / Last Part message.', 'info');
+    });
+
+    document.querySelectorAll('#midPartsQuickChips .m3-choice-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        midPartsInputEl.value = chip.getAttribute('data-msg') || '';
+        syncSectionQuickChipsHighlight();
+        updateBadgePreview();
+        saveSessionCheckpoint();
+      });
     });
 
     document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        const msg = chip.getAttribute('data-msg') || '';
-        lastPartInputEl.value = msg;
-        syncLastPartQuickChipsHighlight();
+        lastPartInputEl.value = chip.getAttribute('data-msg') || '';
+        syncSectionQuickChipsHighlight();
         updateBadgePreview();
-        log(`Last Split Message set: "${msg}"`, 'info');
+        saveSessionCheckpoint();
+      });
+    });
+
+    document.querySelectorAll('#customMsgCombineSegmented .m3-segment-item').forEach(seg => {
+      seg.addEventListener('click', () => {
+        document.querySelectorAll('#customMsgCombineSegmented .m3-segment-item').forEach(s => s.classList.remove('selected'));
+        seg.classList.add('selected');
+        customMsgCombineMode = seg.getAttribute('data-combine') || 'together';
+        updateBadgePreview();
+        saveSessionCheckpoint();
+        log(`Custom Message Style: ${customMsgCombineMode}`, 'info');
       });
     });
 
     function updateBadgePreview() {
       const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
-      const lastMsg = lastPartInputEl.value.trim();
+      const midMsg = midPartsMsgEnabled ? midPartsInputEl.value.trim() : '';
+      const lastMsg = lastPartMsgEnabled ? lastPartInputEl.value.trim() : '';
+      const combineBlock = document.getElementById('customMsgCombineBlock');
+      if (combineBlock) {
+        combineBlock.style.display = (overlayMode !== 'never' && (Boolean(midMsg) || Boolean(lastMsg))) ? 'block' : 'none';
+      }
+
       const previewLabelEl = document.getElementById('badgePreviewLabel');
       const badgePreview = document.getElementById('badgePreviewText');
+      const secWrap = document.getElementById('badgeSecondaryPreviewWrap');
+      const secTextEl = document.getElementById('badgeSecondaryPreviewText');
+      const endHintEl = document.getElementById('badgeEndSummaryHint');
       if (!badgePreview) return;
 
-      if (overlayMode === 'never' && lastMsg) {
-        if (previewLabelEl) previewLabelEl.textContent = 'LIVE BADGE PREVIEW (LAST SPLIT):';
-        badgePreview.textContent = substituteOverlayTokens(lastMsg, 20, 20);
+      const samplePart = resolvePartOverlay(1, 20);
+      const sampleLast = resolvePartOverlay(20, 20);
+
+      if (samplePart.resolvedPrimary) {
+        if (previewLabelEl) previewLabelEl.textContent = 'LIVE BADGE PREVIEW (PARTS 1–19):';
+        badgePreview.textContent = samplePart.resolvedPrimary;
         badgePreview.style.opacity = '1';
-      } else if (overlayMode === 'never') {
-        if (previewLabelEl) previewLabelEl.textContent = 'LIVE OVERLAY BADGE PREVIEW:';
-        badgePreview.textContent = 'No Auto Label (Add custom per part)';
-        badgePreview.style.opacity = '0.55';
       } else {
         if (previewLabelEl) previewLabelEl.textContent = 'LIVE OVERLAY BADGE PREVIEW:';
-        badgePreview.textContent = substituteOverlayTokens(tpl, 1, 20);
-        badgePreview.style.opacity = '1';
+        badgePreview.textContent = lastMsg ? 'No overlay on Parts 1–19' : 'No Auto Label (Add custom if desired)';
+        badgePreview.style.opacity = '0.55';
+      }
+
+      if (secWrap && secTextEl) {
+        if (samplePart.resolvedSecondary) {
+          secWrap.style.display = 'inline-flex';
+          secTextEl.textContent = samplePart.resolvedSecondary;
+        } else {
+          secWrap.style.display = 'none';
+        }
+      }
+
+      if (endHintEl) {
+        if (sampleLast.resolvedText) {
+          endHintEl.style.display = 'block';
+          endHintEl.textContent = `Final Part 20/20 will show: "${sampleLast.resolvedText}"`;
+        } else {
+          endHintEl.style.display = 'none';
+        }
       }
       badgePreview.style.fontSize = `${Math.round(selectedFontSize * 0.28)}px`;
     }
@@ -2607,9 +3025,15 @@
         const isLast = (idxPos === total - 1);
         const isChecked = selectedStateMap ? (selectedStateMap[seg.index] !== false) : true;
         const ovResolved = resolvePartOverlay(seg.index, total);
+        const isFailedPart = (lastFailedPartIndex !== null && seg.index === lastFailedPartIndex);
+        const hasSavedClip = Boolean(existingDiskClipsMap && existingDiskClipsMap[seg.index]);
 
         const tile = document.createElement('div');
         tile.className = `part-tile${isChecked ? ' selected' : ''}`;
+        if (isFailedPart) {
+          tile.style.borderColor = '#EF4444';
+          tile.style.background = 'rgba(239, 68, 68, 0.08)';
+        }
         tile.setAttribute('data-idx', seg.index);
 
         const topRow = document.createElement('div');
@@ -2662,11 +3086,16 @@
 
         const readyBadge = document.createElement('div');
         readyBadge.className = 'part-tag-badge';
-        const hasSavedClip = Boolean(existingDiskClipsMap && existingDiskClipsMap[seg.index]);
-        readyBadge.textContent = hasSavedClip ? 'SAVED' : 'READY';
-        if (hasSavedClip) {
+        if (isFailedPart) {
+          readyBadge.textContent = 'FAILED';
+          readyBadge.style.background = 'rgba(239, 68, 68, 0.22)';
+          readyBadge.style.color = '#FCA5A5';
+        } else if (hasSavedClip) {
+          readyBadge.textContent = 'SAVED';
           readyBadge.style.background = 'rgba(16, 185, 129, 0.22)';
           readyBadge.style.color = '#6EE7B7';
+        } else {
+          readyBadge.textContent = 'READY';
         }
 
         topRow.appendChild(checkbox);
@@ -2684,11 +3113,13 @@
         const msgPreviewSpan = document.createElement('span');
         msgPreviewSpan.className = 'part-msg-preview-text';
         if (ovResolved.source === 'custom') {
-          msgPreviewSpan.textContent = `💬 Custom: "${ovResolved.resolvedText}"`;
+          msgPreviewSpan.textContent = ovResolved.resolvedSecondary
+            ? `💬 "${ovResolved.resolvedPrimary}" + "${ovResolved.resolvedSecondary}"`
+            : `💬 Custom: "${ovResolved.resolvedText}"`;
         } else if (ovResolved.source === 'template') {
           msgPreviewSpan.textContent = `🏷️ Overlay: "${ovResolved.resolvedText}"`;
         } else if (ovResolved.source === 'hidden') {
-          msgPreviewSpan.textContent = '🚫 Overlay hidden on this part';
+          msgPreviewSpan.textContent = '🚫 Denied / Hidden on this part';
         } else {
           msgPreviewSpan.textContent = isLast
             ? '➕ No overlay — tap to add "The End" or custom msg'
@@ -2734,17 +3165,28 @@
 
       let previewText = null;
       if (isHidden) {
-        previewText = 'Hidden (No overlay on this clip)';
+        previewText = 'Hidden / Denied (No overlay on this clip)';
         wrapEl.style.opacity = '0.45';
       } else if (customMsg.length > 0) {
         previewText = substituteOverlayTokens(customMsg, editingPartIndex, total);
         wrapEl.style.opacity = '1';
-      } else if (modalVisibility === 'show' || overlayMode === 'always' || (overlayMode === 'auto' && total > 1)) {
-        previewText = substituteOverlayTokens(tpl, editingPartIndex, total);
-        wrapEl.style.opacity = '1';
       } else {
-        previewText = 'No overlay (Type above to set one)';
-        wrapEl.style.opacity = '0.55';
+        const savedOv = partOverlayOverrides[editingPartIndex];
+        partOverlayOverrides[editingPartIndex] = { visibility: modalVisibility, customMessage: '' };
+        const sim = resolvePartOverlay(editingPartIndex, total);
+        if (savedOv) partOverlayOverrides[editingPartIndex] = savedOv;
+        else delete partOverlayOverrides[editingPartIndex];
+
+        if (sim.resolvedText) {
+          previewText = sim.resolvedText;
+          wrapEl.style.opacity = '1';
+        } else if (modalVisibility === 'show') {
+          previewText = substituteOverlayTokens(tpl, editingPartIndex, total);
+          wrapEl.style.opacity = '1';
+        } else {
+          previewText = 'No overlay (Type above to set one)';
+          wrapEl.style.opacity = '0.55';
+        }
       }
       previewEl.textContent = previewText;
     }
@@ -2820,16 +3262,9 @@
         partOverlayOverrides[editingPartIndex] = {
           visibility: modalVisibility,
           customMessage: msg,
-          fromEndShortcut: false,
         };
       }
-
-      // Keep Step 3 Last Split shortcut synced if editing the final clip
-      if (plannedSegments.length > 0 && editingPartIndex === plannedSegments[plannedSegments.length - 1].index) {
-        lastPartInputEl.value = (modalVisibility === 'hide') ? '' : msg;
-        syncLastPartQuickChipsHighlight();
-        updateBadgePreview();
-      }
+      saveSessionCheckpoint();
 
       // Preserve current checkbox selections across re-render
       const selectedMap = {};
@@ -2844,7 +3279,7 @@
       if (resolved.source === 'custom') {
         log(`Part ${editingPartIndex} custom message set: "${resolved.resolvedText}"`, 'success');
       } else if (resolved.source === 'hidden') {
-        log(`Part ${editingPartIndex} overlay explicitly hidden.`, 'info');
+        log(`Part ${editingPartIndex} overlay explicitly denied/hidden.`, 'info');
       } else {
         log(`Part ${editingPartIndex} overlay reset to project default.`, 'info');
       }
@@ -2859,8 +3294,8 @@
       }
     });
 
-    // Step 3 -> Step 4: Calculate Plan
-    document.getElementById('btnToStep4').addEventListener('click', async () => {
+    async function calculatePlanAndOpenStep4(options = {}) {
+      const autoResumeFromPart = options.autoResumeFromPart || null;
       log('Calculating clip segments for Plan Review...', 'info');
       const mergeRemainder = document.getElementById('mergeRemainderToggle').checked;
       const customBase = document.getElementById('customBaseNameInput').value.trim() || 'video';
@@ -2886,29 +3321,8 @@
 
         if (lastPlannedVideoPath !== activeVideoPath) {
           partOverlayOverrides = {};
+          lastFailedPartIndex = null;
           lastPlannedVideoPath = activeVideoPath;
-        }
-
-        // Sync optional Step 3 "Last Split Message" to the current final part
-        if (total > 0) {
-          const lastIdx = plannedSegments[total - 1].index;
-          Object.keys(partOverlayOverrides).forEach(k => {
-            if (parseInt(k) !== lastIdx && partOverlayOverrides[k]?.fromEndShortcut) {
-              delete partOverlayOverrides[k];
-            }
-          });
-          const endMsg = lastPartInputEl.value.trim();
-          if (endMsg.length > 0) {
-            if (!partOverlayOverrides[lastIdx] || partOverlayOverrides[lastIdx].fromEndShortcut) {
-              partOverlayOverrides[lastIdx] = {
-                visibility: 'default',
-                customMessage: endMsg,
-                fromEndShortcut: true,
-              };
-            }
-          } else if (partOverlayOverrides[lastIdx]?.fromEndShortcut) {
-            delete partOverlayOverrides[lastIdx];
-          }
         }
 
         document.getElementById('planTotalPartsCircle').textContent = total;
@@ -2918,11 +3332,7 @@
           : (isCropToFill ? 'Crop to Fill' : `Full Video (${backgroundFillType === 'blur' ? 'Blurred BG' : 'Solid Pad'})`);
         document.getElementById('planHeaderSub').textContent = `Trimmed: ${(trimEndSec - trimStartSec).toFixed(1)}s • ${fitLabel} • Contiguous`;
 
-        allSelected = true;
-        resumedFromExisting = false;
-        document.getElementById('toggleSelectAllBtn').textContent = 'Deselect All';
-
-        // Check if clips already exist on disk for this project folder (enables safe resume)
+        // Check existing saved clips on disk
         existingDiskClipsMap = {};
         try {
           const existingRes = await fetch(`/api/existing_clips?folder_name=${encodeURIComponent(getEffectiveBaseName())}`).then(r => r.json());
@@ -2938,32 +3348,55 @@
         const resumeBanner = document.getElementById('planResumeBanner');
         const btnSelRem = document.getElementById('btnSelectRemainingParts');
         const btnViewSaved = document.getElementById('btnViewExistingClips');
-        if (resumeBanner && existingIndices.length > 0) {
+
+        if (resumeBanner && (existingIndices.length > 0 || autoResumeFromPart)) {
           resumeBanner.style.display = 'block';
-          document.getElementById('planResumeText').textContent =
-            remainingCount > 0
+          document.getElementById('planResumeText').textContent = autoResumeFromPart
+            ? `Resumed at Part ${autoResumeFromPart} • ${existingIndices.length} of ${total} clips already saved on disk.`
+            : (remainingCount > 0
               ? `Found ${existingIndices.length} of ${total} clips already saved on disk.`
-              : `All ${existingIndices.length} clips already exist on disk!`;
+              : `All ${existingIndices.length} clips already exist on disk!`);
           if (btnSelRem) {
             btnSelRem.style.display = remainingCount > 0 ? 'inline-block' : 'none';
             btnSelRem.textContent = `Select Remaining (${remainingCount})`;
           }
           if (btnViewSaved) {
+            btnViewSaved.style.display = existingIndices.length > 0 ? 'inline-block' : 'none';
             btnViewSaved.textContent = `View ${existingIndices.length} Saved`;
           }
         } else if (resumeBanner) {
           resumeBanner.style.display = 'none';
         }
 
-        renderPlanPartsList();
+        let initialSelectionMap = null;
+        if (autoResumeFromPart) {
+          resumedFromExisting = true;
+          allSelected = false;
+          document.getElementById('toggleSelectAllBtn').textContent = 'Select All';
+          initialSelectionMap = {};
+          plannedSegments.forEach(s => {
+            initialSelectionMap[s.index] = (s.index >= autoResumeFromPart) || !existingDiskClipsMap[s.index];
+          });
+        } else {
+          allSelected = true;
+          resumedFromExisting = false;
+          document.getElementById('toggleSelectAllBtn').textContent = 'Deselect All';
+        }
+
+        saveSessionCheckpoint();
+        renderPlanPartsList(initialSelectionMap);
 
         log(`Plan calculated: ${total} contiguous clip(s) ready${existingIndices.length > 0 ? ` (${existingIndices.length} already saved on disk)` : ''}.`, 'success');
         goToStep(4);
       } catch (e) {
-        log(`Plan calculation error: ${e.message}`, 'error');
-        showDialog('Plan Calculation Error', e.message, '❌');
+        saveSessionCheckpoint();
+        log(`Plan/Parse issue: ${e.message}`, 'error');
+        showDialog('Plan / Parse Issue', `${e.message}\n\nYour settings and selections are saved — click Review Split Plan to retry without losing anything.`, '❌');
       }
-    });
+    }
+
+    // Step 3 -> Step 4: Calculate Plan
+    document.getElementById('btnToStep4').addEventListener('click', () => calculatePlanAndOpenStep4());
 
     function updatePlanCount() {
       const selectedCount = document.querySelectorAll('.part-checkbox:checked').length;
@@ -2977,14 +3410,14 @@
       document.getElementById('toggleSelectAllBtn').textContent = 'Select All';
       document.querySelectorAll('.part-tile').forEach(tile => {
         const idx = parseInt(tile.getAttribute('data-idx'));
-        const shouldCheck = !existingDiskClipsMap[idx];
+        const shouldCheck = !existingDiskClipsMap[idx] || (lastFailedPartIndex !== null && idx >= lastFailedPartIndex);
         const cb = tile.querySelector('.part-checkbox');
         if (cb) cb.checked = shouldCheck;
         tile.classList.toggle('selected', shouldCheck);
       });
       updatePlanCount();
       const rem = document.querySelectorAll('.part-checkbox:checked').length;
-      log(`Selected ${rem} remaining unsaved clip(s) to resume export.`, 'info');
+      log(`Selected ${rem} remaining/unprocessed clip(s) to resume export.`, 'info');
     });
 
     document.getElementById('btnViewExistingClips').addEventListener('click', () => {
@@ -3091,8 +3524,46 @@
       }
     }
 
-    // Step 4 -> Step 5: START EXPORT
-    document.getElementById('btnStartExport').addEventListener('click', async () => {
+    function markCompletedBeforeFailureAndSelectFrom(failedPartIdx) {
+      lastFailedPartIndex = failedPartIdx;
+      resumedFromExisting = true;
+      allSelected = false;
+      document.getElementById('toggleSelectAllBtn').textContent = 'Select All';
+
+      const selectionMap = {};
+      plannedSegments.forEach(s => {
+        // Keep failed part & subsequent unexported parts selected; uncheck already saved earlier parts
+        selectionMap[s.index] = (s.index >= failedPartIdx) && (!existingDiskClipsMap[s.index] || s.index === failedPartIdx);
+        if (s.index > failedPartIdx && !existingDiskClipsMap[s.index]) {
+          selectionMap[s.index] = true;
+        }
+      });
+
+      const savedTotalCount = Object.keys(existingDiskClipsMap).length;
+      const totalPlanned = plannedSegments.length || 1;
+      const resumeBanner = document.getElementById('planResumeBanner');
+      if (resumeBanner) {
+        resumeBanner.style.display = 'block';
+        document.getElementById('planResumeText').textContent =
+          `Paused/Failed at Part ${failedPartIdx} • ${savedTotalCount} of ${totalPlanned} clips already saved.`;
+        const remCount = Object.values(selectionMap).filter(Boolean).length;
+        const btnSelRem = document.getElementById('btnSelectRemainingParts');
+        if (btnSelRem) {
+          btnSelRem.style.display = remCount > 0 ? 'inline-block' : 'none';
+          btnSelRem.textContent = `Select Remaining (${remCount})`;
+        }
+        const btnViewSaved = document.getElementById('btnViewExistingClips');
+        if (btnViewSaved) {
+          btnViewSaved.style.display = savedTotalCount > 0 ? 'inline-block' : 'none';
+          btnViewSaved.textContent = `View ${savedTotalCount} Saved`;
+        }
+      }
+
+      renderPlanPartsList(selectionMap);
+      saveSessionCheckpoint();
+    }
+
+    async function runExportLoop() {
       releaseSourcePlayersForExport();
       goToStep(5);
 
@@ -3123,6 +3594,7 @@
       // Timer
       exportStartTime = Date.now();
       document.getElementById('statRemainingVal').textContent = 'Estimating...';
+      if (exportTimer) clearInterval(exportTimer);
       exportTimer = setInterval(() => {
         const sec = Math.floor((Date.now() - exportStartTime) / 1000);
         const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -3147,16 +3619,15 @@
         const clipNum = i + 1;
         const ovResolved = resolvePartOverlay(seg.index, totalPlanned);
 
-        // INCREMENT CLIP COUNTER (Clip 1 of 4 -> Clip 2 of 4)
-        document.getElementById('m3ClipCounterText').textContent = `Clip ${clipNum} of ${totalClips}`;
-        document.getElementById('activeClipBadge').textContent = `Clip ${clipNum} of ${totalClips}`;
+        document.getElementById('m3ClipCounterText').textContent = `Clip ${clipNum} of ${totalClips} (Part ${seg.index}/${totalPlanned})`;
+        document.getElementById('activeClipBadge').textContent = `Part ${seg.index} of ${totalPlanned}`;
         document.getElementById('activeClipPercentBadge').textContent = '0%';
         document.getElementById('activeClipFileName').textContent = seg.name;
         document.getElementById('activeClipLinearBar').style.width = '0%';
         document.getElementById('activeClipStageMsg').textContent = `${actionDesc} (0%)...`;
 
         const overlayLogSuffix = ovResolved.resolvedText ? ` • Overlay: "${ovResolved.resolvedText}"` : '';
-        log(`[Clip ${clipNum}/${totalClips}] Transcoding: ${seg.duration}s @ ${effectiveMode} (${selectedCanvasRatio})${overlayLogSuffix}...`, 'info');
+        log(`[Clip ${clipNum}/${totalClips} | Part ${seg.index}] Transcoding: ${seg.duration}s @ ${effectiveMode} (${selectedCanvasRatio})${overlayLogSuffix}...`, 'info');
 
         try {
           const jobId = await startSingleClipJobWithRetry({
@@ -3169,6 +3640,7 @@
             total_clips: totalClips,
             total_parts: totalPlanned,
             overlay_text: ovResolved.rawTemplate,
+            secondary_overlay_text: ovResolved.secondaryTemplate,
             overlay_position: overlayPosition,
             font_size: selectedFontSize,
             audio_track_idx: selectedAudioTrackIdx,
@@ -3190,59 +3662,46 @@
 
           if (res.error) throw new Error(res.error);
 
-          // Saving stage indicator
           document.getElementById('activeClipLinearBar').style.width = '100%';
           document.getElementById('activeClipPercentBadge').textContent = '100%';
           document.getElementById('activeClipStageMsg').textContent = `Saving clip in progress, please wait a moment...`;
 
           newlyExportedClips.push(res.clip);
           existingDiskClipsMap[res.clip.index] = res.clip;
+          if (lastFailedPartIndex === seg.index) lastFailedPartIndex = null;
+          saveSessionCheckpoint();
 
           const overallPct = Math.round(((i + 1) / totalClips) * 100);
           setOverallProgress(overallPct);
 
-          // Update ETA cleanly from real elapsed average
           const elapsedTotalSec = (Date.now() - exportStartTime) / 1000;
           const avgPerClip = elapsedTotalSec / (i + 1);
           const remClips = totalClips - (i + 1);
           const etaSec = Math.max(0, Math.round(avgPerClip * remClips));
           document.getElementById('statRemainingVal').textContent = formatTimestamp(etaSec, false);
 
-          log(`[Clip ${clipNum}/${totalClips}] ✅ Saved: ${res.clip.duration}s clip (${res.clip.size_mb}) • Encoded in ${res.clip.processing_time}`, 'success');
+          log(`[Part ${seg.index}/${totalPlanned}] ✅ Saved: ${res.clip.duration}s clip (${res.clip.size_mb}) • Encoded in ${res.clip.processing_time}`, 'success');
           await new Promise(r => setTimeout(r, 250));
 
         } catch (err) {
           clearInterval(exportTimer);
-          const savedTotalCount = Object.keys(existingDiskClipsMap).length;
-          log(`[Clip ${clipNum}/${totalClips}] ❌ Processing failed: ${err.message}`, 'error');
-          const resumeHint = savedTotalCount > 0
-            ? `\n\n${savedTotalCount} clip(s) are already safely saved on disk — click "Select Remaining" in Plan Review to continue without re-encoding them.`
-            : '';
-          showDialog('Export Error', `Error on clip ${clipNum}: ${err.message}${resumeHint}`, '❌');
-          if (savedTotalCount > 0) {
-            const resumeBanner = document.getElementById('planResumeBanner');
-            const remainingCount = totalPlanned - savedTotalCount;
-            if (resumeBanner) {
-              resumeBanner.style.display = 'block';
-              document.getElementById('planResumeText').textContent =
-                `Found ${savedTotalCount} of ${totalPlanned} clips already saved on disk.`;
-              const btnSelRem = document.getElementById('btnSelectRemainingParts');
-              if (btnSelRem) {
-                btnSelRem.style.display = remainingCount > 0 ? 'inline-block' : 'none';
-                btnSelRem.textContent = `Select Remaining (${remainingCount})`;
-              }
-              const btnViewSaved = document.getElementById('btnViewExistingClips');
-              if (btnViewSaved) btnViewSaved.textContent = `View ${savedTotalCount} Saved`;
-            }
-            const preservedChecks = {};
-            document.querySelectorAll('.part-tile').forEach(t => {
-              const pIdx = parseInt(t.getAttribute('data-idx'));
-              const cb = t.querySelector('.part-checkbox');
-              if (!isNaN(pIdx) && cb) preservedChecks[pIdx] = cb.checked;
-            });
-            renderPlanPartsList(preservedChecks);
+          log(`[Part ${seg.index}/${totalPlanned}] ❌ Issue encountered: ${err.message}`, 'error');
+          markCompletedBeforeFailureAndSelectFrom(seg.index);
+
+          const savedCount = Object.keys(existingDiskClipsMap).length;
+          document.getElementById('recoveryModalTitle').textContent = `Issue on Part ${seg.index} of ${totalPlanned}`;
+          document.getElementById('recoveryModalMsg').textContent =
+            `${err.message}\n\n✅ ${savedCount} earlier clip(s) are already safely saved. You can retry directly from Part ${seg.index} without restarting from Part 1.`;
+          document.getElementById('recoveryRetryHereBtn').textContent = `🔄 Retry & Continue From Part ${seg.index}`;
+          const nextIdx = (i + 1 < totalClips) ? parseInt(selectedTiles[i + 1].getAttribute('data-idx')) : null;
+          const skipBtn = document.getElementById('recoverySkipAndNextBtn');
+          if (nextIdx !== null) {
+            skipBtn.style.display = 'block';
+            skipBtn.textContent = `⏭️ Skip Part ${seg.index} & Start From Part ${nextIdx}`;
+          } else {
+            skipBtn.style.display = 'none';
           }
-          goToStep(4);
+          document.getElementById('exportRecoveryModal').style.display = 'flex';
           return;
         }
       }
@@ -3252,6 +3711,9 @@
       } else {
         exportedClips = newlyExportedClips;
       }
+
+      lastFailedPartIndex = null;
+      clearSessionCheckpoint();
 
       // ALL CLIPS EXPORTED!
       clearInterval(exportTimer);
@@ -3265,10 +3727,39 @@
 
       await new Promise(r => setTimeout(r, 400));
 
-      // TRANSITION TO STEP 6: RESULTS SCREEN
       setupResultsScreen();
       goToStep(6);
+    }
+
+    // Recovery modal button handlers
+    document.getElementById('recoveryRetryHereBtn').addEventListener('click', () => {
+      document.getElementById('exportRecoveryModal').style.display = 'none';
+      runExportLoop();
     });
+
+    document.getElementById('recoverySkipAndNextBtn').addEventListener('click', () => {
+      document.getElementById('exportRecoveryModal').style.display = 'none';
+      if (lastFailedPartIndex !== null) {
+        const failedTile = document.querySelector(`.part-tile[data-idx="${lastFailedPartIndex}"]`);
+        if (failedTile) {
+          failedTile.classList.remove('selected');
+          const cb = failedTile.querySelector('.part-checkbox');
+          if (cb) cb.checked = false;
+        }
+        lastFailedPartIndex = null;
+        updatePlanCount();
+        saveSessionCheckpoint();
+      }
+      runExportLoop();
+    });
+
+    document.getElementById('recoveryReviewPlanBtn').addEventListener('click', () => {
+      document.getElementById('exportRecoveryModal').style.display = 'none';
+      goToStep(4);
+    });
+
+    // Step 4 -> Step 5: START EXPORT
+    document.getElementById('btnStartExport').addEventListener('click', () => runExportLoop());
 
     document.getElementById('btnGoToResults').addEventListener('click', () => {
       setupResultsScreen();

@@ -72,11 +72,26 @@ def get_ffprobe_path():
 FFMPEG = get_ffmpeg_path()
 FFPROBE = get_ffprobe_path()
 
+_PROBE_CACHE_LOCK = threading.Lock()
+_PROBE_CACHE = {}
+
 
 def probe_video(file_path, verify_tail=True):
-    """Probes a video file using ffprobe and returns dictionary of metadata."""
+    """Probes a video file using ffprobe (memoized by path, mtime, and size)."""
     if not os.path.exists(file_path):
         return None
+
+    try:
+        st = os.stat(file_path)
+        cache_key = (str(file_path), st.st_mtime_ns, st.st_size, bool(verify_tail))
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _PROBE_CACHE_LOCK:
+            cached = _PROBE_CACHE.get(cache_key)
+            if cached is not None:
+                return dict(cached)
 
     cmd = [
         FFPROBE,
@@ -198,7 +213,7 @@ def probe_video(file_path, verify_tail=True):
     size_bytes = int(format_info.get("size", os.path.getsize(file_path)))
     size_mb = f"{size_bytes / (1024 * 1024):.2f} MB"
 
-    return {
+    result_meta = {
         "filepath": str(file_path),
         "filename": os.path.basename(file_path),
         "width": width,
@@ -219,6 +234,12 @@ def probe_video(file_path, verify_tail=True):
         "original_duration": round(original_duration, 2),
         "original_duration_formatted": f"{int(original_duration // 60)}:{int(original_duration % 60):02d}",
     }
+    if cache_key is not None:
+        with _PROBE_CACHE_LOCK:
+            if len(_PROBE_CACHE) > 256:
+                _PROBE_CACHE.clear()
+            _PROBE_CACHE[cache_key] = result_meta
+    return dict(result_meta)
 
 
 def plan_clips(source_duration, split_duration, trim_start=0.0, trim_end=None, merge_remainder=True, base_name="video"):
@@ -324,10 +345,102 @@ def resolve_overlay_text_tokens(template, clip_idx, total_parts, base_name="vide
     )
 
 
-def create_text_overlay_png(text, width=1080, height=1920, position="top_center", font_size=52, out_path=None):
+def _draw_overlay_pill(draw, text, width, height, position="top_center", font_size=52):
+    """Draws a single auto-wrapped dark rounded pill badge onto a transparent RGBA canvas."""
+    scale_factor = max(0.5, width / 1080.0)
+    pad_x = max(20, int(34 * scale_factor))
+    pad_y = max(10, int(16 * scale_factor))
+    margin_edge = max(24, int(48 * scale_factor))
+    max_text_width = max(120, int(width * 0.80))
+
+    min_font_size = max(18, int(22 * scale_factor))
+    effective_font_size = max(28, int(font_size * scale_factor))
+    font = get_bold_font(effective_font_size)
+    lines = _wrap_overlay_lines(draw, text, font, max_text_width)
+    joined = "\n".join(lines)
+    line_spacing = max(6, int(10 * scale_factor))
+
+    while effective_font_size > min_font_size:
+        bbox_chk = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
+        if (bbox_chk[2] - bbox_chk[0]) <= max_text_width and len(lines) <= 3:
+            break
+        effective_font_size = max(min_font_size, effective_font_size - 4)
+        font = get_bold_font(effective_font_size)
+        lines = _wrap_overlay_lines(draw, text, font, max_text_width)
+        joined = "\n".join(lines)
+
+    bbox = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
+    text_w = bbox[2] - bbox[0]
+    text_h = bbox[3] - bbox[1]
+
+    badge_w = text_w + (pad_x * 2)
+    badge_h = text_h + (pad_y * 2)
+
+    if position in ("bottom_center", "bottom_left", "bottom_right"):
+        y0 = int(height * 0.78)
+    elif position == "center":
+        y0 = (height - badge_h) // 2
+    else:  # top_center, top_left, top_right
+        y0 = int(height * 0.14)
+
+    if position in ("top_left", "bottom_left"):
+        x0 = margin_edge
+    elif position in ("top_right", "bottom_right"):
+        x0 = width - badge_w - margin_edge
+    else:
+        x0 = (width - badge_w) // 2
+
+    x0 = max(16, min(x0, width - badge_w - 16))
+    y0 = max(16, min(y0, height - badge_h - 16))
+    x1 = x0 + badge_w
+    y1 = y0 + badge_h
+
+    pill_radius = min(badge_h // 2, max(24, int(36 * scale_factor))) if len(lines) > 1 else (badge_h // 2)
+    border_w = max(2, int(2 * scale_factor))
+
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=pill_radius,
+        fill=(15, 17, 26, 210),
+        outline=(255, 255, 255, 55),
+        width=border_w
+    )
+
+    text_x = x0 + pad_x - bbox[0]
+    text_y = y0 + pad_y - bbox[1]
+    shadow_offset = max(2, int(2 * scale_factor))
+
+    draw.multiline_text(
+        (text_x + shadow_offset, text_y + shadow_offset),
+        joined,
+        font=font,
+        fill=(0, 0, 0, 200),
+        spacing=line_spacing,
+        align="center",
+    )
+    draw.multiline_text(
+        (text_x, text_y),
+        joined,
+        font=font,
+        fill=(255, 255, 255, 255),
+        spacing=line_spacing,
+        align="center",
+    )
+
+
+def create_text_overlay_png(
+    text,
+    width=1080,
+    height=1920,
+    position="top_center",
+    font_size=52,
+    out_path=None,
+    secondary_text=None,
+    secondary_position=None,
+):
     """
-    Renders overlay text into a transparent PNG file.
-    Matches ShortsSplitter's OverlayRenderer (multi-line wrapping, safe zones, and 1080p/4K scaling).
+    Renders primary overlay text (and optional secondary pill such as 'To Be Continued...' / 'The End')
+    into a single transparent PNG file matching ShortsSplitter's safe zones.
     """
     try:
         from PIL import Image, ImageDraw
@@ -336,91 +449,16 @@ def create_text_overlay_png(text, width=1080, height=1920, position="top_center"
         img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        scale_factor = max(0.5, width / 1080.0)
-        pad_x = max(20, int(34 * scale_factor))
-        pad_y = max(10, int(16 * scale_factor))
-        margin_edge = max(24, int(48 * scale_factor))
-        max_text_width = max(120, int(width * 0.80))
+        if text and str(text).strip():
+            _draw_overlay_pill(draw, text, width, height, position=position, font_size=font_size)
 
-        # Start at user's selected font size (scaled to canvas), shrinking cleanly if needed so no words clip
-        min_font_size = max(18, int(22 * scale_factor))
-        effective_font_size = max(28, int(font_size * scale_factor))
-        font = get_bold_font(effective_font_size)
-        lines = _wrap_overlay_lines(draw, text, font, max_text_width)
-        joined = "\n".join(lines)
-        line_spacing = max(6, int(10 * scale_factor))
-
-        while effective_font_size > min_font_size:
-            bbox_chk = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
-            if (bbox_chk[2] - bbox_chk[0]) <= max_text_width and len(lines) <= 3:
-                break
-            effective_font_size = max(min_font_size, effective_font_size - 4)
-            font = get_bold_font(effective_font_size)
-            lines = _wrap_overlay_lines(draw, text, font, max_text_width)
-            joined = "\n".join(lines)
-
-        bbox = draw.multiline_textbbox((0, 0), joined, font=font, spacing=line_spacing, align="center")
-        text_w = bbox[2] - bbox[0]
-        text_h = bbox[3] - bbox[1]
-
-        badge_w = text_w + (pad_x * 2)
-        badge_h = text_h + (pad_y * 2)
-
-        # Resolve Y coordinate based on safe zone presets
-        if position in ("bottom_center", "bottom_left", "bottom_right"):
-            y0 = int(height * 0.78)
-        elif position == "center":
-            y0 = (height - badge_h) // 2
-        else:  # top_center, top_left, top_right
-            y0 = int(height * 0.14)
-
-        # Resolve X coordinate based on horizontal alignment presets
-        if position in ("top_left", "bottom_left"):
-            x0 = margin_edge
-        elif position in ("top_right", "bottom_right"):
-            x0 = width - badge_w - margin_edge
-        else:
-            x0 = (width - badge_w) // 2
-
-        # Clamp inside canvas bounds with safe edge margin
-        x0 = max(16, min(x0, width - badge_w - 16))
-        y0 = max(16, min(y0, height - badge_h - 16))
-        x1 = x0 + badge_w
-        y1 = y0 + badge_h
-
-        pill_radius = min(badge_h // 2, max(24, int(36 * scale_factor))) if len(lines) > 1 else (badge_h // 2)
-        border_w = max(2, int(2 * scale_factor))
-
-        # Semi-transparent dark pill background (~82% opacity) with stadium/card rounded corners
-        draw.rounded_rectangle(
-            [x0, y0, x1, y1],
-            radius=pill_radius,
-            fill=(15, 17, 26, 210),
-            outline=(255, 255, 255, 55),
-            width=border_w
-        )
-
-        # Precise multi-line alignment inside the pill
-        text_x = x0 + pad_x - bbox[0]
-        text_y = y0 + pad_y - bbox[1]
-        shadow_offset = max(2, int(2 * scale_factor))
-
-        draw.multiline_text(
-            (text_x + shadow_offset, text_y + shadow_offset),
-            joined,
-            font=font,
-            fill=(0, 0, 0, 200),
-            spacing=line_spacing,
-            align="center",
-        )
-        draw.multiline_text(
-            (text_x, text_y),
-            joined,
-            font=font,
-            fill=(255, 255, 255, 255),
-            spacing=line_spacing,
-            align="center",
-        )
+        if secondary_text and str(secondary_text).strip():
+            sec_pos = secondary_position
+            if not sec_pos:
+                sec_pos = "top_center" if position.startswith("bottom") else "bottom_center"
+            # Slightly refined secondary pill size when paired with a primary part badge
+            sec_font_size = max(36, int(font_size * 0.92)) if (text and str(text).strip()) else font_size
+            _draw_overlay_pill(draw, secondary_text, width, height, position=sec_pos, font_size=sec_font_size)
 
         img.save(out_path, "PNG")
         return out_path
@@ -446,6 +484,8 @@ def build_ffmpeg_command(
     total_parts=None,
     base_name=None,
     overlay_png_path=None,
+    secondary_overlay_text=None,
+    secondary_overlay_position=None,
     audio_track_idx=0,
     resolution="1080p"
 ):
@@ -525,13 +565,16 @@ def build_ffmpeg_command(
     ]
 
     overlay_png = None
-    if overlay_text:
+    if overlay_text or secondary_overlay_text:
         resolved_total = total_parts if total_parts is not None else total_clips
         resolved_name = base_name or Path(input_path).stem
         text = resolve_overlay_text_tokens(
             overlay_text, clip_idx, resolved_total, resolved_name
-        )
-        if text:
+        ) if overlay_text else None
+        sec_text = resolve_overlay_text_tokens(
+            secondary_overlay_text, clip_idx, resolved_total, resolved_name
+        ) if secondary_overlay_text else None
+        if text or sec_text:
             overlay_png = create_text_overlay_png(
                 text,
                 target_w,
@@ -539,6 +582,8 @@ def build_ffmpeg_command(
                 position=overlay_position,
                 font_size=font_size,
                 out_path=overlay_png_path,
+                secondary_text=sec_text,
+                secondary_position=secondary_overlay_position,
             )
             if overlay_png:
                 cmd.extend(["-i", overlay_png])
@@ -683,6 +728,10 @@ def execute_single_clip_job(data, progress_cb=None):
     overlay_text = data.get("overlay_text")
     if overlay_text is not None and str(overlay_text).strip() == "":
         overlay_text = None
+    secondary_overlay_text = data.get("secondary_overlay_text")
+    if secondary_overlay_text is not None and str(secondary_overlay_text).strip() == "":
+        secondary_overlay_text = None
+    secondary_overlay_position = data.get("secondary_overlay_position")
 
     custom_base = data.get("custom_base_name") or Path(file_path).stem
     base_name = re.sub(r'[^a-zA-Z0-9_-]', '_', custom_base)
@@ -705,9 +754,14 @@ def execute_single_clip_job(data, progress_cb=None):
         audio_track_idx = source_meta.get("default_audio_idx", 0) if source_meta else 0
 
     resolution = data.get("resolution", "1080p")
-    resolved_overlay_text = resolve_overlay_text_tokens(
+    resolved_primary_text = resolve_overlay_text_tokens(
         overlay_text, idx, total_parts, base_name
     ) if overlay_text else None
+    resolved_secondary_text = resolve_overlay_text_tokens(
+        secondary_overlay_text, idx, total_parts, base_name
+    ) if secondary_overlay_text else None
+    combined_parts = [p for p in (resolved_primary_text, resolved_secondary_text) if p]
+    resolved_overlay_text = " • ".join(combined_parts) if combined_parts else None
     temp_overlay_png = (
         str(OUTPUTS_DIR / f".tmp_overlay_{idx}_{int(time.time() * 1000)}.png")
         if resolved_overlay_text
@@ -731,6 +785,8 @@ def execute_single_clip_job(data, progress_cb=None):
         total_parts=total_parts,
         base_name=base_name,
         overlay_png_path=temp_overlay_png,
+        secondary_overlay_text=secondary_overlay_text,
+        secondary_overlay_position=secondary_overlay_position,
         audio_track_idx=audio_track_idx,
         resolution=resolution
     )
@@ -1028,7 +1084,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(file_item.filename))
         out_path = UPLOADS_DIR / safe_name
         with open(out_path, "wb") as f:
-            f.write(file_item.file.read())
+            shutil.copyfileobj(file_item.file, f, length=1024 * 1024)
 
         meta = probe_video(out_path)
         if not meta:
