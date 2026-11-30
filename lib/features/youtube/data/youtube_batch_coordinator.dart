@@ -20,6 +20,12 @@ class YouTubeBatchCoordinator {
     this.thumbnailService = const YouTubeThumbnailService(),
   });
 
+  /// Verifies the active standalone AI provider connection cleanly.
+  Future<({bool ok, String message})> testAiConnection(
+    YouTubeAiSettings settings,
+  ) =>
+      geminiService.testConnection(settings);
+
   /// Regenerates SEO metadata for a single clip part with optional format override.
   Future<YouTubeMetadataResult?> generateSingleItem({
     required List<YouTubePublishItem> items,
@@ -27,6 +33,7 @@ class YouTubeBatchCoordinator {
     required String geminiApiKey,
     required ScheduleCadenceConfig cadence,
     required String playlistUrl,
+    YouTubeAiSettings? aiSettings,
     YouTubeVideoFormat? overrideFormat,
   }) async {
     final idx = items.indexWhere((e) => e.partIndex == partIndex);
@@ -37,6 +44,7 @@ class YouTubeBatchCoordinator {
     final prevTitle = idx > 0 ? items[idx - 1].title : '';
     return geminiService.generateForClip(
       geminiApiKey: geminiApiKey,
+      aiSettings: aiSettings,
       item: target,
       cadence: cadence,
       playlistUrl: playlistUrl,
@@ -50,6 +58,7 @@ class YouTubeBatchCoordinator {
     required String geminiApiKey,
     required ScheduleCadenceConfig cadence,
     required String playlistUrl,
+    YouTubeAiSettings? aiSettings,
     required Future<void> Function(int index, YouTubePublishItem next)
         onItemUpdated,
   }) async {
@@ -61,6 +70,7 @@ class YouTubeBatchCoordinator {
       }
       final res = await geminiService.generateForClip(
         geminiApiKey: geminiApiKey,
+        aiSettings: aiSettings,
         item: item,
         cadence: cadence,
         playlistUrl: playlistUrl,

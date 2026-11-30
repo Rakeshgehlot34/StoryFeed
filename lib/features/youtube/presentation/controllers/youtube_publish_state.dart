@@ -5,11 +5,14 @@ class YouTubePublishState {
   final List<YouTubePublishItem> items;
   final ScheduleCadenceConfig cadence;
   final YouTubeChannelInfo? channelInfo;
+  final YouTubeAiSettings aiSettings;
   final String geminiApiKey;
   final String clientId;
   final String playlistId;
   final String playlistUrl;
   final bool isConnecting;
+  final bool isTestingAi;
+  final ({bool ok, String message})? aiTestResult;
   final bool isGeneratingAi;
   final bool isUploading;
   final int? activeUploadPartIndex;
@@ -22,11 +25,14 @@ class YouTubePublishState {
     this.items = const [],
     required this.cadence,
     this.channelInfo,
+    this.aiSettings = const YouTubeAiSettings(),
     this.geminiApiKey = '',
     this.clientId = '',
     this.playlistId = '',
     this.playlistUrl = '',
     this.isConnecting = false,
+    this.isTestingAi = false,
+    this.aiTestResult,
     this.isGeneratingAi = false,
     this.isUploading = false,
     this.activeUploadPartIndex,
@@ -45,11 +51,14 @@ class YouTubePublishState {
     List<YouTubePublishItem>? items,
     ScheduleCadenceConfig? cadence,
     YouTubeChannelInfo? Function()? channelInfo,
+    YouTubeAiSettings? aiSettings,
     String? geminiApiKey,
     String? clientId,
     String? playlistId,
     String? playlistUrl,
     bool? isConnecting,
+    bool? isTestingAi,
+    ({bool ok, String message})? Function()? aiTestResult,
     bool? isGeneratingAi,
     bool? isUploading,
     int? Function()? activeUploadPartIndex,
@@ -62,11 +71,14 @@ class YouTubePublishState {
       items: items ?? this.items,
       cadence: cadence ?? this.cadence,
       channelInfo: channelInfo != null ? channelInfo() : this.channelInfo,
+      aiSettings: aiSettings ?? this.aiSettings,
       geminiApiKey: geminiApiKey ?? this.geminiApiKey,
       clientId: clientId ?? this.clientId,
       playlistId: playlistId ?? this.playlistId,
       playlistUrl: playlistUrl ?? this.playlistUrl,
       isConnecting: isConnecting ?? this.isConnecting,
+      isTestingAi: isTestingAi ?? this.isTestingAi,
+      aiTestResult: aiTestResult != null ? aiTestResult() : this.aiTestResult,
       isGeneratingAi: isGeneratingAi ?? this.isGeneratingAi,
       isUploading: isUploading ?? this.isUploading,
       activeUploadPartIndex: activeUploadPartIndex != null

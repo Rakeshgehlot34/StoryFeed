@@ -98,6 +98,91 @@ void main() {
       );
     });
 
+    test(
+      'Local windows enforce maxPerDay, skipWeekdays, skipDates, and guard all-7-days',
+      () {
+        final nowUtc = DateTime.utc(2026, 12, 7, 6, 0); // Mon 2026-12-07
+        final config = ScheduleCadenceConfig(
+          publishMode: YouTubePublishMode.dailySlots,
+          startLocal: DateTime.utc(2026, 12, 7, 7, 0),
+          dailySlots: const ['08:30', '13:00', '18:00', '21:30'],
+          maxPerDay: 2,
+          skipWeekdays: const [2], // Skip Tuesday 2026-12-08
+          skipDates: const ['2026-12-09'], // Skip Wednesday 2026-12-09
+        );
+
+        final slots = YouTubeScheduleCalculator.computeTimestamps(
+          count: 5,
+          config: config,
+          nowUtcOverride: nowUtc,
+        );
+        expect(
+          slots,
+          equals([
+            '2026-12-07T08:30:00Z',
+            '2026-12-07T13:00:00Z',
+            '2026-12-10T08:30:00Z',
+            '2026-12-10T13:00:00Z',
+            '2026-12-11T08:30:00Z',
+          ]),
+        );
+
+        expect(
+          () => YouTubeScheduleCalculator.computeTimestamps(
+            count: 2,
+            config: config.copyWith(skipWeekdays: const [1, 2, 3, 4, 5, 6, 7]),
+            nowUtcOverride: nowUtc,
+          ),
+          throwsArgumentError,
+        );
+
+        final intSlots = YouTubeScheduleCalculator.computeTimestamps(
+          count: 3,
+          config: ScheduleCadenceConfig(
+            publishMode: YouTubePublishMode.interval,
+            startLocal: DateTime.utc(2026, 12, 7, 10, 0),
+            intervalHours: 4.0,
+            maxPerDay: 2,
+            skipWeekdays: const [2],
+          ),
+          nowUtcOverride: nowUtc,
+        );
+        expect(
+          intSlots,
+          equals([
+            '2026-12-07T10:00:00Z',
+            '2026-12-07T14:00:00Z',
+            '2026-12-09T10:00:00Z',
+          ]),
+        );
+
+        expect(
+          YouTubeScheduleCalculator.classifyPeriodLabel(
+            DateTime(2026, 12, 7, 8, 30),
+          ),
+          equals('Morning'),
+        );
+        expect(
+          YouTubeScheduleCalculator.classifyPeriodLabel(
+            DateTime(2026, 12, 7, 13, 0),
+          ),
+          equals('Afternoon'),
+        );
+        expect(
+          YouTubeScheduleCalculator.classifyPeriodLabel(
+            DateTime(2026, 12, 7, 18, 0),
+          ),
+          equals('Evening'),
+        );
+        expect(
+          YouTubeScheduleCalculator.classifyPeriodLabel(
+            DateTime(2026, 12, 7, 21, 30),
+          ),
+          equals('Before Night'),
+        );
+      },
+    );
+
     test('YouTubeMetadataNormalizer enforces #Shorts and character limits', () {
       final longTitle = 'A' * 120;
       final lotsOfTags = List.generate(40, (i) => 'action_movie_keyword_$i');
@@ -191,6 +276,96 @@ void main() {
           expect(fallbackRes.title, contains('#Shorts'));
         } finally {
           await mockGemini.close(force: true);
+        }
+      },
+    );
+
+    test(
+      'Multi-provider OpenAI-compatible AI & separate YouTubeAiSettings persist cleanly',
+      () async {
+        final mockOpenAi =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        mockOpenAi.listen((req) async {
+          expect(req.uri.path, equals('/v1/chat/completions'));
+          expect(
+            req.headers.value(HttpHeaders.authorizationHeader),
+            equals('Bearer separate_ai_key_99'),
+          );
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      'title': 'Cross-Provider Virality #Shorts',
+                      'description': 'Decoupled AI provider output.',
+                      'tags': ['shorts', 'openai', 'custom'],
+                      'categoryId': '28',
+                      'defaultLanguage': 'en',
+                      'defaultAudioLanguage': 'en',
+                      'pinnedComment': 'Which part was best?',
+                      'containsSyntheticMedia': false,
+                    }),
+                  },
+                },
+              ],
+            }),
+          );
+          await req.response.close();
+        });
+
+        try {
+          const store = YouTubeCredentialsStore();
+          const aiCfg = YouTubeAiSettings(
+            provider: YouTubeAiProvider.openai,
+            apiKey: 'separate_ai_key_99',
+            model: 'gpt-4o-mini',
+            accountLabel: 'ai-work@example.com',
+          );
+          await store.saveClientId('yt_channel_client_id');
+          await store.saveAiSettings(aiCfg);
+          final snap = await store.loadSnapshot();
+          expect(snap.clientId, equals('yt_channel_client_id'));
+          expect(snap.aiSettings.provider, equals(YouTubeAiProvider.openai));
+          expect(snap.aiSettings.apiKey, equals('separate_ai_key_99'));
+          expect(snap.aiSettings.accountLabel, equals('ai-work@example.com'));
+
+          final svc =
+              GeminiMetadataService(videoProcessor: FakeVideoProcessor());
+          final localCfg = aiCfg.copyWith(
+            baseUrl: 'http://127.0.0.1:${mockOpenAi.port}/v1',
+          );
+          final conn = await svc.testConnection(localCfg);
+          expect(conn.ok, isTrue);
+
+          final res = await svc.generateForClip(
+            geminiApiKey: '',
+            aiSettings: localCfg,
+            item: const YouTubePublishItem(
+              partIndex: 1,
+              totalParts: 2,
+              clipPath: '',
+              clipName: 'clip_001.mp4',
+              durationSeconds: 30.0,
+              title: 'Draft',
+              description: 'Draft',
+            ),
+            cadence: ScheduleCadenceConfig(
+              startLocal: DateTime.utc(2026, 12, 7, 8, 30),
+              seriesTitle: 'Tech Clips',
+            ),
+          );
+          expect(res.source, equals('openai'));
+          expect(res.title, equals('Cross-Provider Virality #Shorts'));
+          expect(res.categoryId, equals('28'));
+
+          final offConn = await svc.testConnection(
+            const YouTubeAiSettings(provider: YouTubeAiProvider.offline),
+          );
+          expect(offConn.ok, isTrue);
+        } finally {
+          await mockOpenAi.close(force: true);
         }
       },
     );
@@ -413,9 +588,38 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('YouTube & AI Publish'), findsOneWidget);
-      expect(find.text('YouTube Studio & Gemini AI'), findsOneWidget);
-      expect(find.text('Standard Video'), findsOneWidget);
-      expect(find.text('Public Now'), findsOneWidget);
+      expect(find.text('YouTube Channel Account'), findsOneWidget);
+      expect(find.text('AI Metadata Engine'), findsOneWidget);
+
+      final mainScroll = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Local Windows'),
+        200,
+        scrollable: mainScroll,
+      );
+      expect(find.text('Local Windows'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Before Night'),
+        200,
+        scrollable: mainScroll,
+      );
+      expect(find.text('Morning'), findsOneWidget);
+      expect(find.text('Before Night'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Max Videos / Day: 4'),
+        200,
+        scrollable: mainScroll,
+      );
+      expect(find.text('Max Videos / Day: 4'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('YouTube Studio Options (Category, AI, License)'),
+        200,
+        scrollable: mainScroll,
+      );
       expect(
         find.text('YouTube Studio Options (Category, AI, License)'),
         findsOneWidget,
@@ -424,19 +628,24 @@ void main() {
       final queueHeaderFinder = find.text(
         'Publish Queue (2 clips • 0 scheduled)',
       );
-      await tester.scrollUntilVisible(
-        queueHeaderFinder,
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.drag(mainScroll, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(queueHeaderFinder);
       expect(queueHeaderFinder, findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              RegExp(
+                r'\((Morning|Afternoon|Evening|Before Night)\)',
+              ).hasMatch(w.data ?? ''),
+        ),
+        findsWidgets,
+      );
 
       final editBtn = find.byIcon(Icons.edit_outlined).first;
-      await tester.scrollUntilVisible(
-        editBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(editBtn);
+      await tester.pumpAndSettle();
       await tester.tap(editBtn);
       await tester.pumpAndSettle();
       expect(find.text('Part 1 Metadata'), findsOneWidget);
@@ -697,10 +906,23 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
 
+        // Toggle a weekday chip on compact 320dp screen (scroll up back to Schedule Card).
+        final monChip = find.text('Mon');
+        await tester.scrollUntilVisible(
+          monChip,
+          -200,
+          scrollable: mainScroll.first,
+        );
+        await tester.ensureVisible(monChip);
+        await tester.pumpAndSettle();
+        await tester.tap(monChip);
+        await tester.pumpAndSettle();
+
         // 2. Wide tablet (900x800) shows both setup panel and queue side-by-side simultaneously.
         tester.view.physicalSize = const Size(900, 800);
         await tester.pumpAndSettle();
-        expect(find.text('YouTube Studio & Gemini AI'), findsOneWidget);
+        expect(find.text('YouTube Channel Account'), findsOneWidget);
+        expect(find.text('AI Metadata Engine'), findsOneWidget);
         expect(
           find.text('Publish Queue (1 clips • 0 scheduled)'),
           findsOneWidget,

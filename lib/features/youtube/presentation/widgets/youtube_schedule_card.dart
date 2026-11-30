@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../shared/widgets/section_card.dart';
 import '../../domain/models/youtube_publish_models.dart';
+import 'youtube_daily_schedule_panel.dart';
 import 'youtube_schedule_timing_row.dart';
 import 'youtube_studio_options_panel.dart';
 
@@ -42,9 +43,7 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     _intervalCtrl = TextEditingController(
       text: widget.cadence.intervalHours.toString(),
     );
-    _slotsCtrl = TextEditingController(
-      text: widget.cadence.dailySlots.join(', '),
-    );
+    _slotsCtrl = TextEditingController();
   }
 
   @override
@@ -110,15 +109,21 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
               _buildFormatSelector(context, c),
               const SizedBox(height: AppTokens.spaceSm),
               _buildPublishModeChips(context, c),
-              if (c.publishMode.isScheduled)
+              if (c.publishMode.isScheduled) ...[
                 YouTubeScheduleTimingRow(
                   cadence: c,
                   intervalCtrl: _intervalCtrl,
-                  slotsCtrl: _slotsCtrl,
                   isCompact: isCompact,
                   onPickStart: () => _pickStartDateTime(context),
                   onCadenceChanged: widget.onCadenceChanged,
                 ),
+                YouTubeDailySchedulePanel(
+                  cadence: c,
+                  extraSlotsCtrl: _slotsCtrl,
+                  isCompact: isCompact,
+                  onCadenceChanged: widget.onCadenceChanged,
+                ),
+              ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
@@ -203,18 +208,36 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
   }
 
   Widget _buildPublishModeChips(BuildContext context, ScheduleCadenceConfig c) {
+    const orderedModes = [
+      YouTubePublishMode.dailySlots,
+      YouTubePublishMode.interval,
+      YouTubePublishMode.publicNow,
+      YouTubePublishMode.unlistedNow,
+      YouTubePublishMode.privateDraft,
+    ];
+    final tzName = DateTime.now().timeZoneName;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Publish Visibility & Schedule',
-          style: Theme.of(context).textTheme.labelMedium,
+        Wrap(
+          spacing: AppTokens.spaceSm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Publish Visibility & Schedule',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            Text(
+              '($tzName)',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
         ),
         const SizedBox(height: AppTokens.spaceXs),
         Wrap(
           spacing: AppTokens.spaceXs,
           runSpacing: AppTokens.spaceXs,
-          children: YouTubePublishMode.values.map((m) {
+          children: orderedModes.map((m) {
             return ChoiceChip(
               label: Text(m.label),
               selected: c.publishMode == m,

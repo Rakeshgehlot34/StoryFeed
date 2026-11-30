@@ -14,6 +14,7 @@ import '../../../plan_review/presentation/controllers/plan_controller.dart';
 import '../../domain/models/youtube_publish_models.dart';
 import '../controllers/youtube_publish_controller.dart';
 import '../controllers/youtube_publish_state.dart';
+import '../widgets/youtube_ai_config_card.dart';
 import '../widgets/youtube_edit_item_dialog.dart';
 import '../widgets/youtube_queue_item_card.dart';
 import '../widgets/youtube_recovery_dialog.dart';
@@ -160,12 +161,18 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
       YouTubeSetupCard(
         channelInfo: st.channelInfo,
         initialClientId: st.clientId,
-        initialGeminiKey: st.geminiApiKey,
         isConnecting: st.isConnecting,
-        onSaveKeys: (cid, gkey) =>
-            ctrl.saveCredentials(clientId: cid, geminiKey: gkey),
+        onSaveClientId: ctrl.saveOAuthClientId,
         onConnect: ctrl.connectChannel,
         onDisconnect: ctrl.disconnectChannel,
+      ),
+      const SizedBox(height: AppTokens.spaceSm),
+      YouTubeAiConfigCard(
+        initialSettings: st.aiSettings,
+        isTestingAi: st.isTestingAi,
+        aiTestResult: st.aiTestResult,
+        onSaveAi: ctrl.saveAiSettings,
+        onTestAi: ctrl.testAiConnection,
       ),
       const SizedBox(height: AppTokens.spaceSm),
       YouTubeScheduleCard(

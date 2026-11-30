@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/youtube_publish_models.dart';
 
-/// Card for connecting YouTube Studio via Google OAuth and storing a Gemini API key.
+/// Card dedicated strictly to YouTube Channel Google OAuth connection
+/// (independent of which AI provider/account is configured in the AI card).
 class YouTubeSetupCard extends StatefulWidget {
   final YouTubeChannelInfo? channelInfo;
   final String initialClientId;
-  final String initialGeminiKey;
   final bool isConnecting;
-  final void Function(String clientId, String geminiKey) onSaveKeys;
+  final ValueChanged<String> onSaveClientId;
   final ValueChanged<String> onConnect;
   final VoidCallback onDisconnect;
 
@@ -16,9 +16,8 @@ class YouTubeSetupCard extends StatefulWidget {
     super.key,
     required this.channelInfo,
     required this.initialClientId,
-    required this.initialGeminiKey,
     required this.isConnecting,
-    required this.onSaveKeys,
+    required this.onSaveClientId,
     required this.onConnect,
     required this.onDisconnect,
   });
@@ -29,13 +28,11 @@ class YouTubeSetupCard extends StatefulWidget {
 
 class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
   late final TextEditingController _clientIdCtrl;
-  late final TextEditingController _geminiKeyCtrl;
 
   @override
   void initState() {
     super.initState();
     _clientIdCtrl = TextEditingController(text: widget.initialClientId);
-    _geminiKeyCtrl = TextEditingController(text: widget.initialGeminiKey);
   }
 
   @override
@@ -45,16 +42,11 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
         _clientIdCtrl.text.isEmpty) {
       _clientIdCtrl.text = widget.initialClientId;
     }
-    if (oldWidget.initialGeminiKey != widget.initialGeminiKey &&
-        _geminiKeyCtrl.text.isEmpty) {
-      _geminiKeyCtrl.text = widget.initialGeminiKey;
-    }
   }
 
   @override
   void dispose() {
     _clientIdCtrl.dispose();
-    _geminiKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -81,8 +73,8 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
             const SizedBox(height: 6),
             Text(
               connected
-                  ? 'Channel: ${channel.channelTitle}'
-                  : 'Connect YouTube via Google OAuth to publish & schedule clips.',
+                  ? 'Channel: ${channel.channelTitle} (AI engine uses separate credentials below)'
+                  : 'Connect your YouTube channel via Google OAuth. Your AI provider/account below can be completely different.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: cs.onSurfaceVariant,
               ),
@@ -92,18 +84,7 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
               controller: _clientIdCtrl,
               decoration: const InputDecoration(
                 labelText: 'Google OAuth Client ID',
-                helperText: 'Desktop / Installed Loopback Client ID',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _geminiKeyCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Gemini API Key (Optional)',
-                helperText: 'Smart offline SEO template works without a key',
+                helperText: 'Installed/Desktop Loopback Client ID',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
@@ -130,7 +111,7 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                'YouTube Studio & Gemini AI',
+                'YouTube Channel Account',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -173,11 +154,8 @@ class _YouTubeSetupCardState extends State<YouTubeSetupCard> {
         ),
         OutlinedButton.icon(
           icon: const Icon(Icons.save_outlined, size: 16),
-          label: const Text('Save Keys'),
-          onPressed: () => widget.onSaveKeys(
-            _clientIdCtrl.text.trim(),
-            _geminiKeyCtrl.text.trim(),
-          ),
+          label: const Text('Save Client ID'),
+          onPressed: () => widget.onSaveClientId(_clientIdCtrl.text.trim()),
         ),
         if (connected)
           TextButton(

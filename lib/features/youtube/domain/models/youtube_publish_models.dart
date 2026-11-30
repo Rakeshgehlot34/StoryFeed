@@ -59,12 +59,56 @@ class YouTubeMetadataResult {
   });
 }
 
+/// Standalone AI engine configuration decoupled from the YouTube Google OAuth account.
+class YouTubeAiSettings {
+  final YouTubeAiProvider provider;
+  final String apiKey;
+  final String baseUrl;
+  final String model;
+  final String accountLabel;
+
+  const YouTubeAiSettings({
+    this.provider = YouTubeAiProvider.gemini,
+    this.apiKey = '',
+    this.baseUrl = '',
+    this.model = '',
+    this.accountLabel = '',
+  });
+
+  String get effectiveBaseUrl =>
+      baseUrl.trim().isNotEmpty ? baseUrl.trim() : provider.defaultBaseUrl;
+
+  String get effectiveModel =>
+      model.trim().isNotEmpty ? model.trim() : provider.defaultModel;
+
+  bool get isReady => !provider.requiresKey || apiKey.trim().isNotEmpty;
+
+  YouTubeAiSettings copyWith({
+    YouTubeAiProvider? provider,
+    String? apiKey,
+    String? baseUrl,
+    String? model,
+    String? accountLabel,
+  }) {
+    return YouTubeAiSettings(
+      provider: provider ?? this.provider,
+      apiKey: apiKey ?? this.apiKey,
+      baseUrl: baseUrl ?? this.baseUrl,
+      model: model ?? this.model,
+      accountLabel: accountLabel ?? this.accountLabel,
+    );
+  }
+}
+
 /// Global series SEO context, Studio defaults, and staggered scheduling cadence.
 class ScheduleCadenceConfig {
   final YouTubePublishMode publishMode;
   final DateTime startLocal;
   final double intervalHours;
   final List<String> dailySlots;
+  final int maxPerDay;
+  final List<int> skipWeekdays;
+  final List<String> skipDates;
   final String niche;
   final String language;
   final bool autoCreatePlaylist;
@@ -82,10 +126,13 @@ class ScheduleCadenceConfig {
   final String recordingDate;
 
   const ScheduleCadenceConfig({
-    this.publishMode = YouTubePublishMode.interval,
+    this.publishMode = YouTubePublishMode.dailySlots,
     required this.startLocal,
     this.intervalHours = 4.0,
-    this.dailySlots = const ['12:00', '18:00', '21:00'],
+    this.dailySlots = const ['08:30', '13:00', '18:00', '21:30'],
+    this.maxPerDay = 4,
+    this.skipWeekdays = const [],
+    this.skipDates = const [],
     this.niche = 'Entertainment',
     this.language = 'en',
     this.autoCreatePlaylist = true,
@@ -108,6 +155,9 @@ class ScheduleCadenceConfig {
     DateTime? startLocal,
     double? intervalHours,
     List<String>? dailySlots,
+    int? maxPerDay,
+    List<int>? skipWeekdays,
+    List<String>? skipDates,
     String? niche,
     String? language,
     bool? autoCreatePlaylist,
@@ -129,6 +179,9 @@ class ScheduleCadenceConfig {
       startLocal: startLocal ?? this.startLocal,
       intervalHours: intervalHours ?? this.intervalHours,
       dailySlots: dailySlots ?? this.dailySlots,
+      maxPerDay: maxPerDay ?? this.maxPerDay,
+      skipWeekdays: skipWeekdays ?? this.skipWeekdays,
+      skipDates: skipDates ?? this.skipDates,
       niche: niche ?? this.niche,
       language: language ?? this.language,
       autoCreatePlaylist: autoCreatePlaylist ?? this.autoCreatePlaylist,

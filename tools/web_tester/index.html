@@ -1729,26 +1729,74 @@
              STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
              ================================================================== -->
         <div class="screen-view" id="viewStep7">
-          <!-- YouTube Channel & Gemini Key Card -->
+          <!-- YouTube Channel Account Card (OAuth) -->
           <div class="m3-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-              <div class="m3-card-title" style="margin: 0;">📺 YouTube Studio &amp; Gemini AI</div>
+              <div class="m3-card-title" style="margin: 0;">📺 YouTube Channel Account (OAuth)</div>
               <span id="ytConnBadge" style="font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: rgba(239,68,68,0.18); color: #FCA5A5;">Not Connected</span>
             </div>
             <div id="ytChannelSummary" style="font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">
-              Connect via Google OAuth to upload &amp; schedule Shorts directly to your channel.
+              Connect via Google OAuth to upload &amp; schedule Shorts directly to your channel. Your AI account below can be completely separate.
             </div>
             <div style="display: grid; gap: 6px; margin-bottom: 8px;">
               <input type="text" id="ytClientIdInput" placeholder="Google OAuth Client ID (e.g. 12345.apps.googleusercontent.com)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
               <input type="password" id="ytClientSecretInput" placeholder="Google OAuth Client Secret (if Web client)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
-              <input type="password" id="ytGeminiKeyInput" placeholder="Gemini API Key (optional — smart offline SEO fallback works without key)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
               <div id="ytRedirectUriHint" style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); word-break: break-all;">Redirect URI: http://localhost:8080/api/youtube/oauth_callback</div>
             </div>
             <div style="display: flex; gap: 6px;">
               <button type="button" class="m3-filled-button" id="ytConnectBtn" style="flex: 1; padding: 8px 10px; font-size: 11.5px;">🔗 Connect YouTube</button>
-              <button type="button" class="m3-outlined-button" id="ytSaveKeysBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px;">💾 Save Keys</button>
+              <button type="button" class="m3-outlined-button" id="ytSaveKeysBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px;">💾 Save OAuth</button>
               <button type="button" class="m3-outlined-button" id="ytDisconnectBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px; display: none;">Disconnect</button>
             </div>
+          </div>
+
+          <!-- Separate AI Engine Card (Different Account / Multiple Providers) -->
+          <div class="m3-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <div class="m3-card-title" style="margin: 0;">🤖 AI Metadata Engine</div>
+              <span id="ytAiProviderBadge" style="font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: rgba(96,165,250,0.18); color: #93C5FD;">Gemini</span>
+            </div>
+            <div style="font-size: 10.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">
+              Uses an API key independent of your YouTube Google login — use another Google Gemini account, OpenAI, Groq, OpenRouter, Ollama (local), or Offline SEO.
+            </div>
+            <div style="display: grid; gap: 6px; margin-bottom: 8px;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">AI Provider:</div>
+                  <select id="ytAiProviderSelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                    <option value="gemini">Google Gemini (Separate Account)</option>
+                    <option value="openai">OpenAI (GPT-4o / Mini)</option>
+                    <option value="groq">Groq (Fast Llama Vision)</option>
+                    <option value="openrouter">OpenRouter (Multi-Model)</option>
+                    <option value="ollama">Ollama (Local Free AI)</option>
+                    <option value="custom">Custom OpenAI-Compatible URL</option>
+                    <option value="offline">Offline Smart SEO (No AI Key)</option>
+                  </select>
+                </div>
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">AI Account Note (Optional):</div>
+                  <input type="text" id="ytAiAccountLabelInput" placeholder="e.g. ai-team@gmail.com" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                </div>
+              </div>
+              <div id="ytAiKeyWrap">
+                <input type="password" id="ytGeminiKeyInput" placeholder="AI API Key (any Gemini/OpenAI/Groq account — or blank for Offline SEO)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+              </div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;" id="ytAiEndpointRow">
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Model:</div>
+                  <input type="text" id="ytAiModelInput" value="gemini-2.5-flash" placeholder="e.g. gemini-2.5-flash" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                </div>
+                <div id="ytAiBaseUrlWrap" style="display: none;">
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Base URL:</div>
+                  <input type="text" id="ytAiBaseUrlInput" placeholder="https://api.openai.com/v1" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                </div>
+              </div>
+            </div>
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <button type="button" class="m3-outlined-button" id="ytSaveAiBtn" style="flex: 1; padding: 7px 10px; font-size: 11px;">💾 Save AI Settings</button>
+              <button type="button" class="m3-tonal-button" id="ytTestAiBtn" style="flex: 1; padding: 7px 10px; font-size: 11px;">⚡ Test AI</button>
+            </div>
+            <div id="ytAiTestResult" style="display: none; margin-top: 6px; font-size: 10px; padding: 5px 8px; border-radius: 8px;"></div>
           </div>
 
           <!-- AI Series Context, Format, Language & Full YouTube Studio Settings -->
@@ -1824,10 +1872,13 @@
               Auto detects vertical/square ≤180s clips as #Shorts; landscape 16:9 or &gt;180s videos publish cleanly without #Shorts.
             </div>
 
-            <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Publish Visibility &amp; Schedule:</div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <span style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Publish Schedule (Your Local Time):</span>
+              <span id="ytLocalTzBadge" style="font-size: 9.5px; font-weight: 600; color: #93C5FD; background: rgba(59,130,246,0.16); padding: 2px 7px; border-radius: 8px;">Local</span>
+            </div>
             <div class="m3-segmented-row" id="ytScheduleModeSeg" style="margin-bottom: 8px; flex-wrap: wrap;">
-              <div class="m3-segment-item selected" data-pmode="interval">Every N Hrs</div>
-              <div class="m3-segment-item" data-pmode="daily_slots">Daily Slots</div>
+              <div class="m3-segment-item selected" data-pmode="daily_slots">Local Windows</div>
+              <div class="m3-segment-item" data-pmode="interval">Every N Hrs</div>
               <div class="m3-segment-item" data-pmode="public">Public Now</div>
               <div class="m3-segment-item" data-pmode="unlisted">Unlisted</div>
               <div class="m3-segment-item" data-pmode="private">Draft</div>
@@ -1835,16 +1886,62 @@
 
             <div id="ytScheduleInputsWrap" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
               <div>
-                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Start Date &amp; Time (Local):</div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Start Not Before (Local):</div>
                 <input type="datetime-local" id="ytStartDateTimeInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
               </div>
-              <div id="ytIntervalCol">
+              <div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Max Videos / Day:</div>
+                <input type="number" id="ytMaxPerDayInput" min="1" max="24" step="1" value="4" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+              </div>
+              <div id="ytIntervalCol" style="display: none; grid-column: span 2;">
                 <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Gap Between Parts (Hours):</div>
                 <input type="number" id="ytIntervalHoursInput" min="0.5" max="168" step="0.5" value="4" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
               </div>
-              <div id="ytDailySlotsCol" style="display: none;">
-                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Daily Times (HH:MM, ...):</div>
-                <input type="text" id="ytDailySlotsInput" value="12:00, 18:00, 21:00" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+              <div id="ytDailySlotsCol" style="display: block; grid-column: span 2;">
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Daily Local Publishing Windows (check &amp; customize times):</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+                  <label style="display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 8px; padding: 5px 8px; font-size: 10.5px;">
+                    <span style="display: flex; align-items: center; gap: 5px;"><input type="checkbox" id="ytSlotMorningCheck" checked> 🌅 Morning</span>
+                    <input type="time" id="ytSlotMorningTime" value="08:30" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; border-radius: 6px; padding: 2px 4px; font-size: 10.5px;">
+                  </label>
+                  <label style="display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 8px; padding: 5px 8px; font-size: 10.5px;">
+                    <span style="display: flex; align-items: center; gap: 5px;"><input type="checkbox" id="ytSlotAfternoonCheck" checked> ☀️ Afternoon</span>
+                    <input type="time" id="ytSlotAfternoonTime" value="13:00" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; border-radius: 6px; padding: 2px 4px; font-size: 10.5px;">
+                  </label>
+                  <label style="display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 8px; padding: 5px 8px; font-size: 10.5px;">
+                    <span style="display: flex; align-items: center; gap: 5px;"><input type="checkbox" id="ytSlotEveningCheck" checked> 🌆 Evening</span>
+                    <input type="time" id="ytSlotEveningTime" value="18:00" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; border-radius: 6px; padding: 2px 4px; font-size: 10.5px;">
+                  </label>
+                  <label style="display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 8px; padding: 5px 8px; font-size: 10.5px;">
+                    <span style="display: flex; align-items: center; gap: 5px;"><input type="checkbox" id="ytSlotNightCheck" checked> 🌙 Before Night</span>
+                    <input type="time" id="ytSlotNightTime" value="21:30" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; border-radius: 6px; padding: 2px 4px; font-size: 10.5px;">
+                  </label>
+                </div>
+                <div>
+                  <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Extra Custom Times (Optional HH:MM, comma-separated):</div>
+                  <input type="text" id="ytDailySlotsInput" value="" placeholder="e.g. 10:15, 22:30" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 5px 8px; border-radius: 8px; font-size: 10.5px;">
+                </div>
+              </div>
+              <div id="ytCalendarRulesPanel" style="grid-column: span 2; background: rgba(255,255,255,0.03); border: 1px solid var(--md-sys-color-outline-variant); border-radius: 8px; padding: 7px 9px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                  <span style="font-size: 9.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Active Days (Click day to skip):</span>
+                  <span style="font-size: 9px; color: var(--md-sys-color-on-surface-variant);">Red/Strikethrough = Skipped</span>
+                </div>
+                <div id="ytWeekdayChipsWrap" style="display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 7px;">
+                  <button type="button" class="yt-weekday-chip" data-weekday="1" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Mon</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="2" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Tue</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="3" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Wed</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="4" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Thu</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="5" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Fri</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="6" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Sat</button>
+                  <button type="button" class="yt-weekday-chip" data-weekday="7" style="padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(74,222,128,0.45); background: rgba(74,222,128,0.16); color: #86EFAC; font-size: 10px; font-weight: 700; cursor: pointer;">Sun</button>
+                </div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 3px;">Skip Specific Dates (YYYY-MM-DD, comma-separated):</div>
+                <div style="display: flex; gap: 5px; align-items: center;">
+                  <input type="text" id="ytSkipDatesInput" value="" placeholder="e.g. 2026-12-25, 2027-01-01" style="flex: 1; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 5px 8px; border-radius: 8px; font-size: 10.5px;">
+                  <input type="date" id="ytSkipDatePicker" style="width: 120px; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 4px 6px; border-radius: 8px; font-size: 10px;">
+                  <button type="button" class="part-msg-btn" id="ytAddSkipDateBtn" style="padding: 5px 8px; font-size: 10px;">+ Skip</button>
+                </div>
               </div>
             </div>
 
@@ -4298,12 +4395,148 @@
     // =========================================================================
     const YT_QUEUE_STORAGE_KEY = 'storyfeed_yt_queue_v2';
     let ytPublishItems = [];
-    let ytPublishMode = 'interval'; // 'interval' | 'daily_slots' | 'public' | 'unlisted' | 'private'
+    let ytPublishMode = 'daily_slots'; // 'daily_slots' | 'interval' | 'public' | 'unlisted' | 'private'
     let ytVideoType = 'auto'; // 'auto' | 'shorts' | 'standard_video'
+    let ytAiPresets = {
+      gemini: { label: 'Google Gemini (Separate Account)', base_url: '', default_model: 'gemini-2.5-flash', requires_key: true },
+      openai: { label: 'OpenAI (ChatGPT / GPT-4o Vision)', base_url: 'https://api.openai.com/v1', default_model: 'gpt-4o-mini', requires_key: true },
+      groq: { label: 'Groq (Fast Llama Vision)', base_url: 'https://api.groq.com/openai/v1', default_model: 'llama-3.2-11b-vision-preview', requires_key: true },
+      openrouter: { label: 'OpenRouter (Multi-Model)', base_url: 'https://openrouter.ai/api/v1', default_model: 'google/gemini-2.0-flash-001', requires_key: true },
+      ollama: { label: 'Ollama (Local Free AI)', base_url: 'http://localhost:11434/v1', default_model: 'llama3.2-vision', requires_key: false },
+      custom: { label: 'Custom OpenAI-Compatible API', base_url: 'http://localhost:8000/v1', default_model: 'gpt-4o-mini', requires_key: true },
+      offline: { label: 'Offline Smart SEO (Built-in)', base_url: '', default_model: 'template', requires_key: false },
+    };
     let ytSeriesPlaylistId = '';
     let ytSeriesPlaylistUrl = '';
     let ytEditingItemIdx = null;
     let ytFailedItemIdx = null;
+
+    function syncLocalTzBadge() {
+      const badge = document.getElementById('ytLocalTzBadge');
+      if (!badge) return;
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+        const offsetMin = -new Date().getTimezoneOffset();
+        const sign = offsetMin >= 0 ? '+' : '-';
+        const absMin = Math.abs(offsetMin);
+        const hh = String(Math.floor(absMin / 60)).padStart(2, '0');
+        const mm = String(absMin % 60).padStart(2, '0');
+        badge.textContent = `${tz} (UTC${sign}${hh}:${mm})`;
+      } catch (_) {
+        badge.textContent = 'Local Time';
+      }
+    }
+
+    function applyAiProviderUi(provider, fillDefaults = true) {
+      const p = ytAiPresets[provider] || ytAiPresets.gemini;
+      const badge = document.getElementById('ytAiProviderBadge');
+      const keyWrap = document.getElementById('ytAiKeyWrap');
+      const keyInput = document.getElementById('ytGeminiKeyInput');
+      const modelInput = document.getElementById('ytAiModelInput');
+      const baseWrap = document.getElementById('ytAiBaseUrlWrap');
+      const baseInput = document.getElementById('ytAiBaseUrlInput');
+      const endpointRow = document.getElementById('ytAiEndpointRow');
+      if (badge) {
+        const shortLabels = {
+          gemini: 'Gemini AI',
+          openai: 'OpenAI',
+          groq: 'Groq',
+          openrouter: 'OpenRouter',
+          ollama: 'Ollama Local',
+          custom: 'Custom API',
+          offline: 'Offline SEO',
+        };
+        badge.textContent = shortLabels[provider] || provider;
+      }
+      const isOffline = provider === 'offline';
+      const showBaseUrl = !isOffline && provider !== 'gemini';
+      if (keyWrap) keyWrap.style.display = isOffline ? 'none' : 'block';
+      if (endpointRow) endpointRow.style.display = isOffline ? 'none' : 'grid';
+      if (baseWrap) baseWrap.style.display = showBaseUrl ? 'block' : 'none';
+      if (keyInput) {
+        keyInput.placeholder = provider === 'ollama'
+          ? 'API Key (Optional for local Ollama)'
+          : `API Key for ${p.label} (separate from YouTube OAuth)`;
+      }
+      if (fillDefaults) {
+        if (modelInput && p.default_model) modelInput.value = p.default_model;
+        if (baseInput) baseInput.value = p.base_url || '';
+      }
+    }
+
+    function setWeekdayChipState(chip, isSkipped) {
+      if (!chip) return;
+      chip.classList.toggle('skipped', !!isSkipped);
+      if (isSkipped) {
+        chip.style.borderColor = 'rgba(248,113,113,0.5)';
+        chip.style.background = 'rgba(239,68,68,0.16)';
+        chip.style.color = '#FCA5A5';
+        chip.style.textDecoration = 'line-through';
+      } else {
+        chip.style.borderColor = 'rgba(74,222,128,0.45)';
+        chip.style.background = 'rgba(74,222,128,0.16)';
+        chip.style.color = '#86EFAC';
+        chip.style.textDecoration = 'none';
+      }
+    }
+
+    function getSelectedDailySlotsList() {
+      const pairs = [
+        ['ytSlotMorningCheck', 'ytSlotMorningTime'],
+        ['ytSlotAfternoonCheck', 'ytSlotAfternoonTime'],
+        ['ytSlotEveningCheck', 'ytSlotEveningTime'],
+        ['ytSlotNightCheck', 'ytSlotNightTime'],
+      ];
+      const collected = new Set();
+      pairs.forEach(([chkId, timeId]) => {
+        const chk = document.getElementById(chkId);
+        const inp = document.getElementById(timeId);
+        if (chk && chk.checked && inp && /^\d{1,2}:\d{2}$/.test(inp.value.trim())) {
+          const [h, m] = inp.value.trim().split(':');
+          collected.add(`${h.padStart(2, '0')}:${m}`);
+        }
+      });
+      const extraRaw = (document.getElementById('ytDailySlotsInput')?.value || '')
+        .split(',').map(s => s.trim()).filter(Boolean);
+      extraRaw.forEach(s => {
+        if (/^\d{1,2}:\d{2}$/.test(s)) {
+          const [h, m] = s.split(':');
+          collected.add(`${h.padStart(2, '0')}:${m}`);
+        }
+      });
+      return Array.from(collected).sort();
+    }
+
+    function getSkipWeekdaysList() {
+      const out = [];
+      document.querySelectorAll('#ytWeekdayChipsWrap .yt-weekday-chip.skipped').forEach(ch => {
+        const w = parseInt(ch.getAttribute('data-weekday') || '0', 10);
+        if (w >= 1 && w <= 7) out.push(w);
+      });
+      return out.sort((a, b) => a - b);
+    }
+
+    function getSkipDatesList() {
+      return Array.from(new Set(
+        (document.getElementById('ytSkipDatesInput')?.value || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s))
+      ));
+    }
+
+    function syncScheduleModeUi() {
+      document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(s => {
+        s.classList.toggle('selected', s.getAttribute('data-pmode') === ytPublishMode);
+      });
+      const showSchedInputs = ytPublishMode === 'interval' || ytPublishMode === 'daily_slots';
+      const wrap = document.getElementById('ytScheduleInputsWrap');
+      const intCol = document.getElementById('ytIntervalCol');
+      const dailyCol = document.getElementById('ytDailySlotsCol');
+      if (wrap) wrap.style.display = showSchedInputs ? 'grid' : 'none';
+      if (intCol) intCol.style.display = ytPublishMode === 'interval' ? 'block' : 'none';
+      if (dailyCol) dailyCol.style.display = ytPublishMode === 'daily_slots' ? 'block' : 'none';
+    }
 
     function parseClipDimensions(clip) {
       let width = Number(clip?.width || 0);
@@ -4351,6 +4584,18 @@
           defaultAudioLanguage: document.getElementById('ytAudioLanguageSelect').value,
           videoType: ytVideoType,
           publishMode: ytPublishMode,
+          maxPerDay: parseInt(document.getElementById('ytMaxPerDayInput')?.value || '4', 10) || 4,
+          morningChecked: !!document.getElementById('ytSlotMorningCheck')?.checked,
+          morningTime: document.getElementById('ytSlotMorningTime')?.value || '08:30',
+          afternoonChecked: !!document.getElementById('ytSlotAfternoonCheck')?.checked,
+          afternoonTime: document.getElementById('ytSlotAfternoonTime')?.value || '13:00',
+          eveningChecked: !!document.getElementById('ytSlotEveningCheck')?.checked,
+          eveningTime: document.getElementById('ytSlotEveningTime')?.value || '18:00',
+          nightChecked: !!document.getElementById('ytSlotNightCheck')?.checked,
+          nightTime: document.getElementById('ytSlotNightTime')?.value || '21:30',
+          extraDailySlots: document.getElementById('ytDailySlotsInput')?.value || '',
+          skipWeekdays: getSkipWeekdaysList(),
+          skipDates: document.getElementById('ytSkipDatesInput')?.value || '',
           license: document.getElementById('ytLicenseSelect').value,
           recordingDate: document.getElementById('ytRecordingDateInput').value,
           madeForKids: document.getElementById('ytMadeForKidsSwitch').checked,
@@ -4397,14 +4642,42 @@
     }
 
     async function refreshYouTubeStatus() {
+      syncLocalTzBadge();
       try {
         const res = await fetch('/api/youtube/status').then(r => r.json());
+        if (res.ai_presets && typeof res.ai_presets === 'object') {
+          ytAiPresets = { ...ytAiPresets, ...res.ai_presets };
+        }
         const badge = document.getElementById('ytConnBadge');
         const summary = document.getElementById('ytChannelSummary');
         const discBtn = document.getElementById('ytDisconnectBtn');
         const redirHint = document.getElementById('ytRedirectUriHint');
         if (redirHint && res.redirect_uri) {
           redirHint.textContent = `OAuth Redirect URI: ${res.redirect_uri}`;
+        }
+        const providerSel = document.getElementById('ytAiProviderSelect');
+        const aiProvider = res.ai_provider || 'gemini';
+        if (providerSel) {
+          providerSel.value = aiProvider;
+          applyAiProviderUi(aiProvider, false);
+        }
+        const modelInput = document.getElementById('ytAiModelInput');
+        if (modelInput && !modelInput.matches(':focus')) {
+          modelInput.value = res.ai_model || (ytAiPresets[aiProvider]?.default_model || 'gemini-2.5-flash');
+        }
+        const baseInput = document.getElementById('ytAiBaseUrlInput');
+        if (baseInput && !baseInput.matches(':focus')) {
+          baseInput.value = res.ai_base_url || (ytAiPresets[aiProvider]?.base_url || '');
+        }
+        const acctInput = document.getElementById('ytAiAccountLabelInput');
+        if (acctInput && !acctInput.matches(':focus') && typeof res.ai_account_label === 'string') {
+          acctInput.value = res.ai_account_label;
+        }
+        const aiBadge = document.getElementById('ytAiProviderBadge');
+        if (aiBadge) {
+          const shortMap = { gemini: 'Gemini', openai: 'OpenAI', groq: 'Groq', openrouter: 'OpenRouter', ollama: 'Ollama', custom: 'Custom AI', offline: 'Offline SEO' };
+          const tag = shortMap[aiProvider] || aiProvider;
+          aiBadge.textContent = res.has_ai_key ? `${tag} ✓` : tag;
         }
         if (res.categories) {
           populateSelectFromSource(document.getElementById('ytDefaultCategorySelect'), res.categories, true);
@@ -4420,15 +4693,15 @@
           badge.textContent = 'Connected';
           badge.style.background = 'rgba(74, 222, 128, 0.18)';
           badge.style.color = '#4ADE80';
-          summary.textContent = `Channel: ${res.channel_title || 'Connected YouTube Channel'}`;
+          summary.textContent = `Channel: ${res.channel_title || 'Connected YouTube Channel'} (AI uses separate settings below)`;
           discBtn.style.display = 'inline-flex';
         } else {
           badge.textContent = 'Not Connected';
           badge.style.background = 'rgba(239, 68, 68, 0.18)';
           badge.style.color = '#FCA5A5';
           summary.textContent = res.has_client_id
-            ? 'Client ID saved. Click Connect YouTube to authorize uploads & scheduling.'
-            : 'Enter Google OAuth Client ID + optional Gemini API Key to enable publishing.';
+            ? 'Client ID saved. Click Connect YouTube to authorize channel uploads.'
+            : 'Enter Google OAuth Client ID to authorize channel uploads & scheduling.';
           discBtn.style.display = 'none';
         }
       } catch (_) {}
@@ -4472,6 +4745,36 @@
       if (savedQueue) {
         ytSeriesPlaylistId = savedQueue.playlistId || '';
         ytSeriesPlaylistUrl = savedQueue.playlistUrl || '';
+        if (savedQueue.publishMode) {
+          ytPublishMode = savedQueue.publishMode;
+          syncScheduleModeUi();
+        }
+        if (typeof savedQueue.maxPerDay === 'number') {
+          document.getElementById('ytMaxPerDayInput').value = String(savedQueue.maxPerDay);
+        }
+        const winPairs = [
+          ['morningChecked', 'morningTime', 'ytSlotMorningCheck', 'ytSlotMorningTime'],
+          ['afternoonChecked', 'afternoonTime', 'ytSlotAfternoonCheck', 'ytSlotAfternoonTime'],
+          ['eveningChecked', 'eveningTime', 'ytSlotEveningCheck', 'ytSlotEveningTime'],
+          ['nightChecked', 'nightTime', 'ytSlotNightCheck', 'ytSlotNightTime'],
+        ];
+        winPairs.forEach(([ckKey, tmKey, ckId, tmId]) => {
+          if (typeof savedQueue[ckKey] === 'boolean') document.getElementById(ckId).checked = savedQueue[ckKey];
+          if (typeof savedQueue[tmKey] === 'string' && savedQueue[tmKey]) document.getElementById(tmId).value = savedQueue[tmKey];
+        });
+        if (typeof savedQueue.extraDailySlots === 'string') {
+          document.getElementById('ytDailySlotsInput').value = savedQueue.extraDailySlots;
+        }
+        if (Array.isArray(savedQueue.skipWeekdays)) {
+          const skipSet = new Set(savedQueue.skipWeekdays);
+          document.querySelectorAll('#ytWeekdayChipsWrap .yt-weekday-chip').forEach(ch => {
+            const w = parseInt(ch.getAttribute('data-weekday') || '0', 10);
+            setWeekdayChipState(ch, skipSet.has(w));
+          });
+        }
+        if (typeof savedQueue.skipDates === 'string') {
+          document.getElementById('ytSkipDatesInput').value = savedQueue.skipDates;
+        }
         savedQueue.items.forEach(it => { prevByClipName[it.clipName] = it; });
       } else {
         ytSeriesPlaylistId = '';
@@ -4537,6 +4840,14 @@
       });
     }
 
+    function classifyLocalPeriod(d) {
+      const mins = d.getHours() * 60 + d.getMinutes();
+      if (mins < 12 * 60) return 'Morning';
+      if (mins < 17 * 60) return 'Afternoon';
+      if (mins < 20 * 60 + 30) return 'Evening';
+      return 'Before Night';
+    }
+
     async function recalcYouTubeScheduleSlots() {
       const selectedIndices = ytPublishItems
         .map((it, idx) => (it.status !== 'published' ? idx : -1))
@@ -4555,9 +4866,20 @@
 
       const startLocalVal = document.getElementById('ytStartDateTimeInput').value || defaultLocalStartDateTime();
       const intervalHrs = parseFloat(document.getElementById('ytIntervalHoursInput').value || '4');
-      const dailySlots = (document.getElementById('ytDailySlotsInput').value || '12:00, 18:00')
-        .split(',').map(s => s.trim()).filter(Boolean);
+      const maxPerDay = Math.max(1, parseInt(document.getElementById('ytMaxPerDayInput').value || '4', 10) || 4);
+      const dailySlots = getSelectedDailySlotsList();
+      const skipWeekdays = getSkipWeekdaysList();
+      const skipDates = getSkipDatesList();
       const tzOffsetMinutes = -new Date().getTimezoneOffset();
+
+      if (ytPublishMode === 'daily_slots' && dailySlots.length === 0) {
+        log('Enable at least one Daily Window (Morning/Afternoon/Evening/Before Night) or enter a custom HH:MM time.', 'warn');
+        return;
+      }
+      if (skipWeekdays.length >= 7) {
+        log('Cannot skip all 7 days of the week — keep at least 1 active day.', 'warn');
+        return;
+      }
 
       try {
         const res = await fetch('/api/youtube/schedule_slots', {
@@ -4569,9 +4891,16 @@
             start_iso: startLocalVal,
             interval_hours: intervalHrs,
             daily_slots: dailySlots,
+            max_per_day: maxPerDay,
+            skip_weekdays: skipWeekdays,
+            skip_dates: skipDates,
             tz_offset_minutes: tzOffsetMinutes,
           }),
         }).then(r => r.json());
+        if (res.error) {
+          log(`Schedule rule error: ${res.error}`, 'warn');
+          return;
+        }
         const slots = res.timestamps || [];
         selectedIndices.forEach((itemIdx, pos) => {
           if (slots[pos]) ytPublishItems[itemIdx].publishAt = slots[pos];
@@ -4591,7 +4920,8 @@
       try {
         const d = new Date(it.publishAt);
         if (isNaN(d.getTime())) return it.publishAt;
-        return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const stamp = d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return `${stamp} (${classifyLocalPeriod(d)})`;
       } catch (_) {
         return it.publishAt;
       }
@@ -4870,7 +5200,10 @@
     });
 
     async function generateMetadataForItem(it, previousTitle = '', overrideVideoType = null) {
-      const geminiKey = document.getElementById('ytGeminiKeyInput').value.trim();
+      const aiProvider = document.getElementById('ytAiProviderSelect')?.value || 'gemini';
+      const aiKey = document.getElementById('ytGeminiKeyInput').value.trim();
+      const aiModel = document.getElementById('ytAiModelInput')?.value.trim() || '';
+      const aiBaseUrl = document.getElementById('ytAiBaseUrlInput')?.value.trim() || '';
       const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || 'ShortsSeries';
       const niche = document.getElementById('ytNicheInput').value.trim() || 'Entertainment';
       const language = document.getElementById('ytDefaultLanguageSelect').value || 'en';
@@ -4881,7 +5214,11 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          gemini_api_key: geminiKey,
+          ai_provider: aiProvider,
+          ai_api_key: aiKey,
+          ai_base_url: aiBaseUrl,
+          ai_model: aiModel,
+          gemini_api_key: aiProvider === 'gemini' ? aiKey : '',
           series_title: seriesTitle,
           folder_name: folderName,
           clip_name: it.clipName,
@@ -5076,17 +5413,80 @@
 
     document.getElementById('btnOpenYoutubePublish').addEventListener('click', () => openYouTubePublisherFromResults(6));
     document.getElementById('ytSaveKeysBtn').addEventListener('click', async () => {
+      const payload = {};
+      const cid = document.getElementById('ytClientIdInput').value.trim();
+      const csec = document.getElementById('ytClientSecretInput').value.trim();
+      if (cid) payload.client_id = cid;
+      if (csec) payload.client_secret = csec;
       await fetch('/api/youtube/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: document.getElementById('ytClientIdInput').value.trim(),
-          client_secret: document.getElementById('ytClientSecretInput').value.trim(),
-          gemini_api_key: document.getElementById('ytGeminiKeyInput').value.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       await refreshYouTubeStatus();
-      log('Saved API credentials locally.', 'success');
+      log('Saved YouTube OAuth client credentials locally.', 'success');
+    });
+    document.getElementById('ytAiProviderSelect').addEventListener('change', (e) => {
+      applyAiProviderUi(e.target.value || 'gemini', true);
+    });
+    document.getElementById('ytSaveAiBtn').addEventListener('click', async () => {
+      const provider = document.getElementById('ytAiProviderSelect').value || 'gemini';
+      const keyVal = document.getElementById('ytGeminiKeyInput').value.trim();
+      const payload = {
+        ai_provider: provider,
+        ai_base_url: document.getElementById('ytAiBaseUrlInput').value.trim(),
+        ai_model: document.getElementById('ytAiModelInput').value.trim(),
+        ai_account_label: document.getElementById('ytAiAccountLabelInput').value.trim(),
+      };
+      if (keyVal) {
+        payload.ai_api_key = keyVal;
+        if (provider === 'gemini') payload.gemini_api_key = keyVal;
+      }
+      await fetch('/api/youtube/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      await refreshYouTubeStatus();
+      log(`Saved AI settings (${provider}). Independent from YouTube channel account.`, 'success');
+    });
+    document.getElementById('ytTestAiBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('ytTestAiBtn');
+      const resBox = document.getElementById('ytAiTestResult');
+      const provider = document.getElementById('ytAiProviderSelect').value || 'gemini';
+      const apiKey = document.getElementById('ytGeminiKeyInput').value.trim();
+      const model = document.getElementById('ytAiModelInput').value.trim();
+      const baseUrl = document.getElementById('ytAiBaseUrlInput').value.trim();
+      btn.disabled = true;
+      btn.textContent = '⏳ Testing...';
+      resBox.style.display = 'none';
+      try {
+        const res = await fetch('/api/ai/test_connection', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ai_provider: provider, ai_api_key: apiKey, ai_base_url: baseUrl, ai_model: model }),
+        }).then(r => r.json());
+        resBox.style.display = 'block';
+        if (res.success || res.ok) {
+          resBox.style.background = 'rgba(74,222,128,0.14)';
+          resBox.style.color = '#86EFAC';
+          resBox.textContent = `✓ ${res.message || 'Connected'}`;
+          log(`AI Connection OK (${provider}): ${res.message}`, 'success');
+        } else {
+          resBox.style.background = 'rgba(239,68,68,0.16)';
+          resBox.style.color = '#FCA5A5';
+          resBox.textContent = `✕ ${res.message || res.error || 'Connection failed'}`;
+          log(`AI Test Failed (${provider}): ${res.message || res.error}`, 'error');
+        }
+      } catch (err) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(239,68,68,0.16)';
+        resBox.style.color = '#FCA5A5';
+        resBox.textContent = `✕ ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⚡ Test AI';
+      }
     });
     document.getElementById('ytConnectBtn').addEventListener('click', async () => {
       const res = await fetch('/api/youtube/auth_start', {
@@ -5118,17 +5518,40 @@
     });
     document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(seg => {
       seg.addEventListener('click', () => {
-        document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(s => s.classList.remove('selected'));
-        seg.classList.add('selected');
-        ytPublishMode = seg.getAttribute('data-pmode') || 'interval';
-        const showSchedInputs = ytPublishMode === 'interval' || ytPublishMode === 'daily_slots';
-        document.getElementById('ytScheduleInputsWrap').style.display = showSchedInputs ? 'grid' : 'none';
-        document.getElementById('ytIntervalCol').style.display = (ytPublishMode === 'interval') ? 'block' : 'none';
-        document.getElementById('ytDailySlotsCol').style.display = (ytPublishMode === 'daily_slots') ? 'block' : 'none';
+        ytPublishMode = seg.getAttribute('data-pmode') || 'daily_slots';
+        syncScheduleModeUi();
         recalcYouTubeScheduleSlots();
       });
     });
+    [
+      'ytSlotMorningCheck', 'ytSlotMorningTime',
+      'ytSlotAfternoonCheck', 'ytSlotAfternoonTime',
+      'ytSlotEveningCheck', 'ytSlotEveningTime',
+      'ytSlotNightCheck', 'ytSlotNightTime',
+      'ytMaxPerDayInput', 'ytDailySlotsInput',
+      'ytStartDateTimeInput', 'ytIntervalHoursInput', 'ytSkipDatesInput',
+    ].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', recalcYouTubeScheduleSlots);
+    });
+    document.querySelectorAll('#ytWeekdayChipsWrap .yt-weekday-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        setWeekdayChipState(chip, !chip.classList.contains('skipped'));
+        recalcYouTubeScheduleSlots();
+      });
+    });
+    document.getElementById('ytAddSkipDateBtn').addEventListener('click', () => {
+      const picker = document.getElementById('ytSkipDatePicker');
+      const val = (picker?.value || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+      const list = getSkipDatesList();
+      if (!list.includes(val)) list.push(val);
+      list.sort();
+      document.getElementById('ytSkipDatesInput').value = list.join(', ');
+      recalcYouTubeScheduleSlots();
+    });
     document.getElementById('ytRecalcScheduleBtn').addEventListener('click', recalcYouTubeScheduleSlots);
+    syncLocalTzBadge();
     document.getElementById('ytGenerateAllBtn').addEventListener('click', runGenerateAllAiMetadata);
     document.getElementById('ytStartPublishBtn').addEventListener('click', () => runYouTubePublishQueue(0));
     document.getElementById('ytSelectPendingBtn').addEventListener('click', () => {

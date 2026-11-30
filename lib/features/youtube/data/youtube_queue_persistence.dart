@@ -234,4 +234,32 @@ class YouTubeQueuePersistence {
       return const {};
     }
   }
+
+  List<YouTubePublishItem> setItemSelected(
+    List<YouTubePublishItem> items,
+    int partIndex,
+    bool selected,
+  ) =>
+      [
+        for (final it in items)
+          it.partIndex == partIndex ? it.copyWith(selected: selected) : it,
+      ];
+
+  List<YouTubePublishItem> selectRemainingPending(
+    List<YouTubePublishItem> items,
+  ) =>
+      [
+        for (final it in items)
+          it.copyWith(selected: it.status != YouTubeItemStatus.published),
+      ];
+
+  List<YouTubePublishItem> replaceAt(
+    List<YouTubePublishItem> items,
+    int index,
+    YouTubePublishItem replacement,
+  ) =>
+      [
+        for (var i = 0; i < items.length; i++)
+          i == index ? replacement : items[i],
+      ];
 }

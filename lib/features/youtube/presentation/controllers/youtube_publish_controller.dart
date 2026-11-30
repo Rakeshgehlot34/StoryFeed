@@ -13,6 +13,7 @@ import '../../data/youtube_queue_persistence.dart';
 import '../../data/youtube_thumbnail_service.dart';
 import '../../data/youtube_upload_service.dart';
 import '../../domain/models/youtube_publish_models.dart';
+import 'youtube_publish_runner.dart';
 import 'youtube_publish_state.dart';
 
 final youtubePublishControllerProvider =
@@ -20,8 +21,8 @@ final youtubePublishControllerProvider =
   YouTubePublishController.new,
 );
 
-/// State manager for OAuth, Gemini SEO generation, Studio defaults, thumbnails,
-/// scheduling cadence, and fault-tolerant resumable one-by-one uploads.
+/// State manager for YouTube OAuth, decoupled multi-provider AI SEO,
+/// local time-of-day scheduling cadence, and fault-tolerant sequential uploads.
 class YouTubePublishController extends Notifier<YouTubePublishState> {
   final _store = const YouTubeCredentialsStore();
   final _persistence = const YouTubeQueuePersistence();
@@ -50,11 +51,12 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
       );
 
   Future<void> _hydrateCredentials() async {
-    final snap = await _store.loadSnapshot();
+    final s = await _store.loadSnapshot();
     state = state.copyWith(
-      geminiApiKey: snap.geminiKey,
-      clientId: snap.clientId,
-      channelInfo: () => snap.channel,
+      geminiApiKey: s.geminiKey,
+      clientId: s.clientId,
+      channelInfo: () => s.channel,
+      aiSettings: s.aiSettings,
     );
   }
 
@@ -74,46 +76,52 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
       failedPartIndex: () => null,
       lastErrorMessage: () => null,
     );
+    final proc = ref.read(videoProcessorProvider);
     unawaited(
-      _persistence
-          .probeMissingDimensions(prep.items, ref.read(videoProcessorProvider))
-          .then((updated) {
-        if (updated.isNotEmpty) {
-          state = state.copyWith(items: updated);
-        }
+      _persistence.probeMissingDimensions(prep.items, proc).then((updated) {
+        if (updated.isNotEmpty) state = state.copyWith(items: updated);
       }),
     );
   }
 
-  Future<void> saveCredentials({
-    required String clientId,
-    required String geminiKey,
-  }) async {
-    await _store.saveAll(clientId: clientId, geminiKey: geminiKey);
+  Future<void> saveOAuthClientId(String clientId) async {
+    await _store.saveClientId(clientId);
     state = state.copyWith(
       clientId: clientId.trim(),
-      geminiApiKey: geminiKey.trim(),
-      statusBanner: () => 'API credentials saved securely on device.',
+      statusBanner: () => 'YouTube OAuth Client ID saved locally.',
+    );
+  }
+
+  Future<void> saveAiSettings(YouTubeAiSettings settings) async {
+    await _store.saveAiSettings(settings);
+    state = state.copyWith(
+      aiSettings: settings,
+      geminiApiKey: settings.provider == YouTubeAiProvider.gemini
+          ? settings.apiKey
+          : state.geminiApiKey,
+      aiTestResult: () => null,
+      statusBanner: () => 'Saved ${settings.provider.shortLabel} AI settings.',
+    );
+  }
+
+  Future<void> testAiConnection(YouTubeAiSettings settings) async {
+    state = state.copyWith(isTestingAi: true, aiTestResult: () => null);
+    final res = await _coordinator.testAiConnection(settings);
+    state = state.copyWith(
+      isTestingAi: false,
+      aiSettings: settings,
+      aiTestResult: () => res,
     );
   }
 
   Future<void> connectChannel(String clientId) async {
-    await _store.saveClientId(clientId);
     state = state.copyWith(isConnecting: true, statusBanner: () => null);
-    try {
-      final rec = await _oauth.connectChannel(clientId: clientId);
-      state = state.copyWith(
-        clientId: clientId.trim(),
-        isConnecting: false,
-        channelInfo: () => rec.toChannelInfo(),
-        statusBanner: () => 'Connected channel: ${rec.channelTitle}',
-      );
-    } catch (err) {
-      state = state.copyWith(
-        isConnecting: false,
-        statusBanner: () => ErrorMapper.mapToUserMessage(err),
-      );
-    }
+    state = await YouTubePublishRunner.connectChannel(
+      store: _store,
+      oauth: _oauth,
+      state: state,
+      clientId: clientId,
+    );
   }
 
   Future<void> disconnectChannel() async {
@@ -135,12 +143,15 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
   }
 
   void _applyScheduleInMemory() {
-    state = state.copyWith(
-      items: _persistence.applyScheduleToItems(
+    try {
+      final scheduled = _persistence.applyScheduleToItems(
         items: state.items,
         cadence: state.cadence,
-      ),
-    );
+      );
+      state = state.copyWith(items: scheduled);
+    } on ArgumentError catch (e) {
+      state = state.copyWith(statusBanner: () => e.message.toString());
+    }
   }
 
   void _setItemsAndSave(List<YouTubePublishItem> items) {
@@ -148,15 +159,12 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
     unawaited(_saveCheckpoint());
   }
 
-  void toggleSelection(int partIndex, bool selected) => _setItemsAndSave([
-        for (final it in state.items)
-          it.partIndex == partIndex ? it.copyWith(selected: selected) : it,
-      ]);
+  void toggleSelection(int partIndex, bool selected) => _setItemsAndSave(
+        _persistence.setItemSelected(state.items, partIndex, selected),
+      );
 
-  void selectPendingOnly() => _setItemsAndSave([
-        for (final it in state.items)
-          it.copyWith(selected: it.status != YouTubeItemStatus.published),
-      ]);
+  void selectPendingOnly() =>
+      _setItemsAndSave(_persistence.selectRemainingPending(state.items));
 
   void updateItemMetadata(int partIndex, YouTubeItemPatch patch) =>
       _setItemsAndSave(
@@ -177,6 +185,7 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
         items: state.items,
         partIndex: partIndex,
         geminiApiKey: state.geminiApiKey,
+        aiSettings: state.aiSettings,
         cadence: state.cadence,
         playlistUrl: state.playlistUrl,
         overrideFormat: overrideFormat,
@@ -186,8 +195,9 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
     try {
       return await _coordinator.extractThumbnailForPart(state.items, partIndex);
     } catch (err) {
-      state =
-          state.copyWith(statusBanner: () => ErrorMapper.mapToUserMessage(err));
+      state = state.copyWith(
+        statusBanner: () => ErrorMapper.mapToUserMessage(err),
+      );
       return null;
     }
   }
@@ -195,25 +205,12 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
   Future<void> generateAllAiMetadata() async {
     if (state.items.isEmpty || state.isGeneratingAi) return;
     state = state.copyWith(isGeneratingAi: true, statusBanner: () => null);
-    try {
-      await _coordinator.generateBatch(
-        items: state.items,
-        geminiApiKey: state.geminiApiKey,
-        cadence: state.cadence,
-        playlistUrl: state.playlistUrl,
-        onItemUpdated: (idx, next) async => _replaceItemAt(idx, next),
-      );
-      await _saveCheckpoint();
-      state = state.copyWith(
-        isGeneratingAi: false,
-        statusBanner: () => 'AI YouTube Studio SEO metadata generated!',
-      );
-    } catch (err) {
-      state = state.copyWith(
-        isGeneratingAi: false,
-        statusBanner: () => ErrorMapper.mapToUserMessage(err),
-      );
-    }
+    state = await YouTubePublishRunner.runAiBatch(
+      coordinator: _coordinator,
+      readState: () => state,
+      onItemUpdated: (idx, next) async => _replaceItemAt(idx, next),
+      saveCheckpoint: _saveCheckpoint,
+    );
   }
 
   Future<void> startUploadQueue({int startFromListIndex = 0}) async {
@@ -224,40 +221,17 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
       lastErrorMessage: () => null,
       statusBanner: () => null,
     );
-    try {
-      final res = await _coordinator.publishBatch(
-        items: state.items,
-        cadence: state.cadence,
-        playlistId: state.playlistId,
-        playlistUrl: state.playlistUrl,
-        startFromPos: startFromListIndex,
-        onPlaylistReady: (pid, purl) async {
-          state = state.copyWith(playlistId: pid, playlistUrl: purl);
-          await _saveCheckpoint();
-        },
-        onItemUpdated: _replaceAndSave,
-        onUploadProgress: (partIdx, p) => state = state.copyWith(
-          activeUploadPartIndex: () => partIdx,
-          activeUploadProgress: p,
-        ),
-      );
-      state = state.copyWith(
-        isUploading: false,
-        activeUploadPartIndex: () => null,
-        activeUploadProgress: res.completedAll ? 1.0 : 0.0,
-        failedPartIndex: () => res.failedPartIndex,
-        lastErrorMessage: () => res.errorMessage,
-        statusBanner: res.completedAll
-            ? () => 'All selected clips uploaded to YouTube Studio!'
-            : null,
-      );
-    } catch (err) {
-      state = state.copyWith(
-        isUploading: false,
-        activeUploadPartIndex: () => null,
-        statusBanner: () => ErrorMapper.mapToUserMessage(err),
-      );
-    }
+    state = await YouTubePublishRunner.runUploadBatch(
+      coordinator: _coordinator,
+      readState: () => state,
+      startFromListIndex: startFromListIndex,
+      onPlaylistReady: _onPlaylistReady,
+      onItemUpdated: _onUploadItemUpdated,
+      onUploadProgress: (pIdx, p) => state = state.copyWith(
+        activeUploadPartIndex: () => pIdx,
+        activeUploadProgress: p,
+      ),
+    );
   }
 
   Future<void> retryFailedPart(int failedPartIndex) async {
@@ -272,22 +246,26 @@ class YouTubePublishController extends Notifier<YouTubePublishState> {
       selected: false,
       status: YouTubeItemStatus.pending,
     );
-    await _replaceAndSave(idx, cleared);
+    await _onUploadItemUpdated(idx, cleared);
     if (idx + 1 < state.items.length) {
       await startUploadQueue(startFromListIndex: idx + 1);
     }
   }
 
-  Future<void> _replaceAndSave(int idx, YouTubePublishItem next) async {
+  Future<void> _onPlaylistReady(String pid, String purl) async {
+    state = state.copyWith(playlistId: pid, playlistUrl: purl);
+    await _saveCheckpoint();
+  }
+
+  Future<void> _onUploadItemUpdated(int idx, YouTubePublishItem next) async {
     _replaceItemAt(idx, next);
     await _saveCheckpoint();
   }
 
-  void _replaceItemAt(int idx, YouTubePublishItem next) {
-    final copy = List<YouTubePublishItem>.from(state.items);
-    copy[idx] = next;
-    state = state.copyWith(items: copy);
-  }
+  void _replaceItemAt(int idx, YouTubePublishItem next) =>
+      state = state.copyWith(
+        items: _persistence.replaceAt(state.items, idx, next),
+      );
 
   Future<void> _saveCheckpoint() => _persistence.saveCheckpoint(
         seriesTitle: state.cadence.seriesTitle,

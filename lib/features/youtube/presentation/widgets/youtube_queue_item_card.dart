@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../domain/models/youtube_publish_models.dart';
+import '../../domain/youtube_schedule_calculator.dart';
 
 /// Queue list card showing clip part, SHORT/VIDEO format badge, schedule time,
 /// thumbnail/AI-disclosure indicators, upload status pill, and quick edit button.
@@ -29,8 +30,10 @@ class YouTubeQueueItemCard extends StatelessWidget {
     }
     final dt = DateTime.tryParse(item.publishAtUtc)?.toLocal();
     if (dt == null) return item.publishAtUtc;
+    final period = YouTubeScheduleCalculator.classifyPeriodLabel(dt);
     return '${dt.month}/${dt.day} '
-        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} '
+        '($period)';
   }
 
   ({Color bg, Color fg, String label}) _statusColors(BuildContext context) {
@@ -44,7 +47,15 @@ class YouTubeQueueItemCard extends StatelessWidget {
       YouTubeItemStatus.aiReady => (
           bg: cs.tertiaryContainer,
           fg: cs.onTertiaryContainer,
-          label: item.aiSource == 'gemini' ? 'GEMINI AI' : 'SEO READY',
+          label: switch (item.aiSource) {
+            'gemini' => 'GEMINI AI',
+            'openai' => 'OPENAI AI',
+            'groq' => 'GROQ AI',
+            'openrouter' => 'OPENROUTER',
+            'ollama' => 'OLLAMA AI',
+            'custom' => 'CUSTOM AI',
+            _ => 'SEO READY',
+          },
         ),
       YouTubeItemStatus.uploading => (
           bg: cs.primaryContainer,

@@ -36,6 +36,51 @@ MAX_TITLE_CHARS = 100
 MAX_DESCRIPTION_CHARS = 5000
 MAX_TAGS_TOTAL_CHARS = 500
 
+AI_PROVIDER_PRESETS = {
+    "gemini": {
+        "label": "Google Gemini (Separate Account Supported)",
+        "base_url": GEMINI_API_BASE,
+        "default_model": "gemini-2.5-flash",
+        "requires_key": True,
+    },
+    "openai": {
+        "label": "OpenAI (ChatGPT / GPT-4o)",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "requires_key": True,
+    },
+    "groq": {
+        "label": "Groq (Fast Free-Tier Llama)",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "llama-3.3-70b-versatile",
+        "requires_key": True,
+    },
+    "openrouter": {
+        "label": "OpenRouter (Multi-Model)",
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "google/gemini-2.0-flash-001",
+        "requires_key": True,
+    },
+    "ollama": {
+        "label": "Local Ollama (Private / No Key)",
+        "base_url": "http://localhost:11434/v1",
+        "default_model": "qwen2.5:7b",
+        "requires_key": False,
+    },
+    "custom": {
+        "label": "Custom OpenAI-Compatible Endpoint",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "requires_key": False,
+    },
+    "offline": {
+        "label": "Smart Offline SEO (No AI Key Required)",
+        "base_url": "",
+        "default_model": "",
+        "requires_key": False,
+    },
+}
+
 CATEGORY_CHOICES = {
     "24": "Entertainment",
     "1": "Film & Animation",
@@ -95,19 +140,52 @@ class YouTubeAiConfigStore:
 
     def get_secrets(self) -> dict:
         saved = self._read_json(self.secrets_path)
+        gemini_key = saved.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
+        ai_provider = (saved.get("ai_provider") or "gemini").strip().lower()
+        if ai_provider not in AI_PROVIDER_PRESETS:
+            ai_provider = "gemini"
+        ai_key = saved.get("ai_api_key")
+        if ai_key is None and ai_provider == "gemini":
+            ai_key = gemini_key
+        preset = AI_PROVIDER_PRESETS.get(ai_provider, AI_PROVIDER_PRESETS["gemini"])
         return {
-            "gemini_api_key": saved.get("gemini_api_key")
-            or os.environ.get("GEMINI_API_KEY", ""),
-            "client_id": saved.get("client_id")
-            or os.environ.get("YOUTUBE_CLIENT_ID", ""),
-            "client_secret": saved.get("client_secret")
-            or os.environ.get("YOUTUBE_CLIENT_SECRET", ""),
+            "gemini_api_key": gemini_key,
+            "ai_provider": ai_provider,
+            "ai_api_key": (ai_key or "").strip(),
+            "ai_base_url": (saved.get("ai_base_url") or preset["base_url"]).strip(),
+            "ai_model": (saved.get("ai_model") or preset["default_model"]).strip(),
+            "ai_account_label": (saved.get("ai_account_label") or "").strip(),
+            "client_id": saved.get("client_id") or os.environ.get("YOUTUBE_CLIENT_ID", ""),
+            "client_secret": saved.get("client_secret") or os.environ.get("YOUTUBE_CLIENT_SECRET", ""),
         }
 
-    def save_secrets(self, gemini_api_key=None, client_id=None, client_secret=None):
+    def save_secrets(
+        self,
+        gemini_api_key=None,
+        client_id=None,
+        client_secret=None,
+        ai_provider=None,
+        ai_api_key=None,
+        ai_base_url=None,
+        ai_model=None,
+        ai_account_label=None,
+    ):
         cur = self._read_json(self.secrets_path)
         if gemini_api_key is not None:
             cur["gemini_api_key"] = str(gemini_api_key).strip()
+        if ai_provider is not None:
+            prov = str(ai_provider).strip().lower()
+            cur["ai_provider"] = prov if prov in AI_PROVIDER_PRESETS else "gemini"
+        if ai_api_key is not None:
+            cur["ai_api_key"] = str(ai_api_key).strip()
+            if cur.get("ai_provider", "gemini") == "gemini":
+                cur["gemini_api_key"] = cur["ai_api_key"]
+        if ai_base_url is not None:
+            cur["ai_base_url"] = str(ai_base_url).strip()
+        if ai_model is not None:
+            cur["ai_model"] = str(ai_model).strip()
+        if ai_account_label is not None:
+            cur["ai_account_label"] = str(ai_account_label).strip()
         if client_id is not None:
             cur["client_id"] = str(client_id).strip()
         if client_secret is not None:
@@ -487,9 +565,114 @@ def extract_auto_thumbnail(clip_path: Path, ffmpeg_bin: str, out_path: Path, dur
     return out_path
 
 
+def _extract_json_object(raw_text: str) -> dict:
+    txt = (raw_text or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.IGNORECASE)
+        txt = re.sub(r"\s*```$", "", txt)
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    m = re.search(r"\{.*\}", txt, flags=re.S)
+    if m:
+        obj = json.loads(m.group(0))
+        if isinstance(obj, dict):
+            return obj
+    raise ValueError("AI response did not contain valid JSON object")
+
+
+def _call_openai_compat(
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    frame_parts: list = None,
+) -> dict:
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    content_blocks = []
+    for part in frame_parts or []:
+        inline = part.get("inlineData") if isinstance(part, dict) else None
+        if inline and str(inline.get("mimeType", "")).startswith("image/"):
+            b64 = inline.get("data", "")
+            mime = inline.get("mimeType", "image/jpeg")
+            if b64:
+                content_blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    content_blocks.append({"type": "text", "text": prompt})
+
+    def _send(use_images: bool, use_json_mode: bool) -> dict:
+        msg_content = content_blocks if (use_images and len(content_blocks) > 1) else prompt
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "Return strictly valid JSON only with keys: title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage, pinnedComment, containsSyntheticMedia."},
+                {"role": "user", "content": msg_content},
+            ],
+            "temperature": 0.65,
+        }
+        if use_json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        txt = raw["choices"][0]["message"]["content"]
+        return _extract_json_object(txt)
+
+    try:
+        return _send(use_images=bool(frame_parts), use_json_mode=True)
+    except urllib.error.HTTPError as err:
+        if err.code in (400, 404, 422):
+            return _send(use_images=False, use_json_mode=False)
+        raise
+
+
+def test_ai_connection(
+    *,
+    ai_provider: str = "gemini",
+    api_key: str = "",
+    base_url: str = "",
+    model: str = "",
+) -> dict:
+    prov = (ai_provider or "gemini").strip().lower()
+    if prov == "offline":
+        return {"success": True, "provider": "offline", "message": "Offline Smart SEO ready (no API key needed)."}
+    preset = AI_PROVIDER_PRESETS.get(prov, AI_PROVIDER_PRESETS["custom"])
+    eff_base = (base_url or preset["base_url"]).strip()
+    eff_model = (model or preset["default_model"]).strip()
+    clean_key = (api_key or "").strip()
+    if preset.get("requires_key") and not clean_key:
+        return {"success": False, "error": f"Enter an API key for {preset['label']}."}
+
+    try:
+        if prov == "gemini":
+            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(clean_key)}"
+            body = {"contents": [{"parts": [{"text": 'Return exact JSON: {"ok": true}'}]}], "generationConfig": {"responseMimeType": "application/json"}}
+            req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 300:
+                    return {"success": True, "provider": "gemini", "model": eff_model, "message": f"Gemini connected ({eff_model})."}
+        else:
+            _call_openai_compat(base_url=eff_base, api_key=clean_key, model=eff_model, prompt='Return strictly JSON: {"ok": true}')
+            return {"success": True, "provider": prov, "model": eff_model, "message": f"{prov} connected ({eff_model})."}
+    except Exception as exc:
+        return {"success": False, "error": f"AI connection failed: {exc}"}
+    return {"success": False, "error": "Unexpected AI response."}
+
+
 def generate_ai_metadata_for_clip(
     *,
-    gemini_api_key: str,
+    gemini_api_key: str = "",
+    ai_provider: str = "gemini",
+    ai_api_key: str = "",
+    ai_base_url: str = "",
+    ai_model: str = "",
     series_title: str,
     part_index: int,
     total_parts: int,
@@ -508,13 +691,20 @@ def generate_ai_metadata_for_clip(
     gemini_base_url: str = GEMINI_API_BASE,
 ) -> dict:
     is_short = resolve_is_short(video_type, clip_duration, width, height)
-    clean_key = (gemini_api_key or "").strip()
-    if not clean_key:
+    prov = (ai_provider or "gemini").strip().lower()
+    if prov not in AI_PROVIDER_PRESETS:
+        prov = "gemini"
+    preset = AI_PROVIDER_PRESETS[prov]
+    eff_key = (ai_api_key or gemini_api_key or "").strip() if prov == "gemini" else (ai_api_key or "").strip()
+    eff_base = (ai_base_url or (gemini_base_url if prov == "gemini" else preset["base_url"])).strip()
+    eff_model = (ai_model or (model if prov == "gemini" and not ai_model else preset["default_model"])).strip()
+
+    if prov == "offline" or (preset.get("requires_key") and not eff_key):
         fallback = _build_offline_fallback_metadata(
             series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
         )
         fallback["source"] = "offline_fallback"
-        fallback["note"] = "No Gemini API key configured; generated smart template metadata."
+        fallback["note"] = "Offline SEO template selected." if prov == "offline" else f"No API key configured for {prov}; used smart template."
         return fallback
 
     parts_payload = []
@@ -529,59 +719,56 @@ def generate_ai_metadata_for_clip(
     )
     prompt = (
         "You are an expert YouTube Studio growth, CTR, and audience-retention strategist.\n"
-        f"Analyze the provided video frames and audio dialogue for {fmt_desc}.\n"
+        f"Analyze the context/media for {fmt_desc}.\n"
         f"Series/Project: '{series_title}'. Part {part_index} of {total_parts}.\n"
         f"Preferred Niche: {niche}. Preferred Language: {language}.\n"
         f"Duration: {clip_duration:.1f}s. On-screen text badge: '{overlay_text}'. {continuity_note}\n\n"
-        "Return strict JSON populating ALL YouTube Studio metadata fields accurately based on what happens in the clip:\n"
-        "1. title (<= 95 chars): High-CTR curiosity/scene hook matching actual visuals/dialogue.\n"
-        "2. description (<= 1800 chars): Engaging opening hook (first 2 lines before 'Show more'), concise summary/story context, continuity CTA, and 3-5 targeted hashtags.\n"
-        "3. tags: Array of 10-15 high-intent search keywords & phrases (no # symbols, total chars < 450).\n"
+        "Return strict JSON populating ALL YouTube Studio metadata fields accurately:\n"
+        "1. title (<= 95 chars): High-CTR curiosity/scene hook.\n"
+        "2. description (<= 1800 chars): Engaging opening hook, summary/story context, CTA, hashtags.\n"
+        "3. tags: Array of 10-15 search keywords (no # symbols, total chars < 450).\n"
         "4. categoryId: Best numeric category ID from 24, 1, 22, 27, 20, 28, 23, 10, 17, 26, 25, 2, 15, 19.\n"
-        "5. defaultLanguage: Two-letter BCP-47 code for title/description (e.g. 'en', 'hi', 'ta', 'es').\n"
-        "6. defaultAudioLanguage: Two-letter BCP-47 code spoken in audio (or same as defaultLanguage).\n"
-        "7. pinnedComment: Engaging first-comment question/CTA for viewers to boost comment velocity.\n"
-        "8. containsSyntheticMedia: Boolean true ONLY if clip depicts realistic AI-generated visuals/voice."
+        "5. defaultLanguage: Two-letter BCP-47 code for title/description.\n"
+        "6. defaultAudioLanguage: Two-letter BCP-47 code spoken in audio.\n"
+        "7. pinnedComment: Engaging first-comment CTA question.\n"
+        "8. containsSyntheticMedia: Boolean true ONLY if synthetic AI visuals/voice."
     )
 
-    parts_payload.append({"text": prompt})
-    body = {
-        "contents": [{"parts": parts_payload}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": {
-                "type": "OBJECT",
-                "properties": {
-                    "title": {"type": "STRING"},
-                    "description": {"type": "STRING"},
-                    "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
-                    "categoryId": {"type": "STRING"},
-                    "defaultLanguage": {"type": "STRING"},
-                    "defaultAudioLanguage": {"type": "STRING"},
-                    "pinnedComment": {"type": "STRING"},
-                    "containsSyntheticMedia": {"type": "BOOLEAN"},
-                },
-                "required": [
-                    "title", "description", "tags", "categoryId",
-                    "defaultLanguage", "defaultAudioLanguage", "pinnedComment", "containsSyntheticMedia"
-                ],
-            },
-            "temperature": 0.7,
-        },
-    }
-
-    endpoint = f"{gemini_base_url.rstrip('/')}/models/{model}:generateContent?key={urllib.parse.quote(clean_key)}"
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=40) as resp:
-            raw_resp = json.loads(resp.read().decode("utf-8"))
-        text_out = raw_resp["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(text_out)
+        if prov == "gemini":
+            gemini_parts = list(parts_payload) + [{"text": prompt}]
+            body = {
+                "contents": [{"parts": gemini_parts}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "responseSchema": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "title": {"type": "STRING"},
+                            "description": {"type": "STRING"},
+                            "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "categoryId": {"type": "STRING"},
+                            "defaultLanguage": {"type": "STRING"},
+                            "defaultAudioLanguage": {"type": "STRING"},
+                            "pinnedComment": {"type": "STRING"},
+                            "containsSyntheticMedia": {"type": "BOOLEAN"},
+                        },
+                        "required": [
+                            "title", "description", "tags", "categoryId",
+                            "defaultLanguage", "defaultAudioLanguage", "pinnedComment", "containsSyntheticMedia"
+                        ],
+                    },
+                    "temperature": 0.7,
+                },
+            }
+            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(eff_key)}"
+            req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                raw_resp = json.loads(resp.read().decode("utf-8"))
+            parsed = json.loads(raw_resp["candidates"][0]["content"]["parts"][0]["text"])
+        else:
+            parsed = _call_openai_compat(base_url=eff_base, api_key=eff_key, model=eff_model, prompt=prompt, frame_parts=parts_payload)
+
         normalized = normalize_youtube_metadata(
             parsed,
             series_title=series_title,
@@ -590,25 +777,28 @@ def generate_ai_metadata_for_clip(
             playlist_url=playlist_url,
             is_short=is_short,
         )
-        normalized["source"] = "gemini"
+        normalized["source"] = prov
         return normalized
     except Exception as exc:
         fallback = _build_offline_fallback_metadata(
             series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
         )
         fallback["source"] = "offline_fallback"
-        fallback["note"] = f"Gemini unavailable ({exc}); used smart template."
+        fallback["note"] = f"{prov} unavailable ({exc}); used smart template."
         return fallback
 
 
 def compute_schedule_timestamps(
     count: int,
     *,
-    mode: str = "interval",
+    mode: str = "daily_slots",
     start_iso: str = "",
     interval_hours: float = 4.0,
     daily_slots: list = None,
     tz_offset_minutes: int = 0,
+    max_per_day: int = 0,
+    skip_weekdays: list = None,
+    skip_dates: list = None,
 ) -> list:
     if count <= 0:
         return []
@@ -632,36 +822,77 @@ def compute_schedule_timestamps(
     if start_dt_utc < min_future:
         start_dt_utc = min_future
 
+    skip_wd_set = {int(w) for w in (skip_weekdays or []) if 1 <= int(w) <= 7}
+    if len(skip_wd_set) >= 7:
+        raise ValueError("Cannot skip all 7 weekdays — keep at least 1 active day.")
+    skip_date_set = {str(d).strip() for d in (skip_dates or []) if str(d).strip()}
+    cap_per_day = max(0, int(max_per_day or 0))
+
+    def _day_is_blocked(local_day: datetime) -> bool:
+        if local_day.isoweekday() in skip_wd_set:
+            return True
+        if local_day.strftime("%Y-%m-%d") in skip_date_set:
+            return True
+        return False
+
     results = []
-    if mode in ("daily_slots", "dailySlots") and daily_slots:
+    if mode in ("daily_slots", "dailySlots"):
         parsed_slots = []
-        for slot in daily_slots:
+        seen_slots = set()
+        for slot in (daily_slots or []):
             m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(slot))
             if m:
                 hh, mm = int(m.group(1)), int(m.group(2))
-                if 0 <= hh <= 23 and 0 <= mm <= 59:
+                if 0 <= hh <= 23 and 0 <= mm <= 59 and (hh, mm) not in seen_slots:
+                    seen_slots.add((hh, mm))
                     parsed_slots.append((hh, mm))
         parsed_slots.sort()
         if not parsed_slots:
-            parsed_slots = [(12, 0), (18, 0)]
+            parsed_slots = [(8, 30), (13, 0), (18, 0), (21, 30)]
 
         start_local = start_dt_utc.astimezone(local_tz)
         day_cursor = start_local.replace(hour=0, minute=0, second=0, microsecond=0)
-        while len(results) < count:
-            for hh, mm in parsed_slots:
-                candidate_utc = day_cursor.replace(hour=hh, minute=mm).astimezone(timezone.utc)
-                if candidate_utc >= start_dt_utc:
-                    results.append(candidate_utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
-                    if len(results) >= count:
+        checked_days = 0
+        while len(results) < count and checked_days < 3650:
+            checked_days += 1
+            if not _day_is_blocked(day_cursor):
+                placed_today = 0
+                for hh, mm in parsed_slots:
+                    if cap_per_day > 0 and placed_today >= cap_per_day:
                         break
+                    candidate_utc = day_cursor.replace(hour=hh, minute=mm).astimezone(timezone.utc)
+                    if candidate_utc >= start_dt_utc:
+                        results.append(candidate_utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                        placed_today += 1
+                        if len(results) >= count:
+                            break
             day_cursor += timedelta(days=1)
         return results
 
     step = timedelta(hours=max(float(interval_hours or 4.0), 0.25))
-    cur = start_dt_utc
-    for _ in range(count):
-        results.append(cur.strftime("%Y-%m-%dT%H:%M:%SZ"))
-        cur += step
+    start_local_ref = start_dt_utc.astimezone(local_tz)
+    cur_utc = start_dt_utc
+    per_day_counts = {}
+    safety = 0
+    while len(results) < count and safety < count * 500 + 3650:
+        safety += 1
+        cur_local = cur_utc.astimezone(local_tz)
+        day_key = cur_local.strftime("%Y-%m-%d")
+        if _day_is_blocked(cur_local) or (cap_per_day > 0 and per_day_counts.get(day_key, 0) >= cap_per_day):
+            next_day_local = (cur_local + timedelta(days=1)).replace(
+                hour=start_local_ref.hour, minute=start_local_ref.minute, second=0, microsecond=0
+            )
+            day_hops = 0
+            while _day_is_blocked(next_day_local) and day_hops < 3650:
+                next_day_local += timedelta(days=1)
+                day_hops += 1
+            cur_utc = next_day_local.astimezone(timezone.utc)
+            if cur_utc < start_dt_utc:
+                cur_utc = start_dt_utc
+            continue
+        results.append(cur_utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        per_day_counts[day_key] = per_day_counts.get(day_key, 0) + 1
+        cur_utc += step
     return results
 
 

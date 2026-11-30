@@ -29,6 +29,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from youtube_ai_service import (  # noqa: E402
+    AI_PROVIDER_PRESETS,
     CATEGORY_CHOICES,
     LANGUAGE_CHOICES,
     YOUTUBE_API_BASE,
@@ -42,6 +43,7 @@ from youtube_ai_service import (  # noqa: E402
     generate_ai_metadata_for_clip,
     normalize_youtube_metadata,
     resolve_is_short,
+    test_ai_connection,
     upload_custom_thumbnail,
     upload_video_resumable,
 )
@@ -1118,6 +1120,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_ai_generate_metadata()
             return
 
+        if path == "/api/ai/test_connection":
+            self.handle_ai_test_connection()
+            return
+
         if path == "/api/youtube/schedule_slots":
             self.handle_youtube_schedule_slots()
             return
@@ -1636,6 +1642,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             "channel_id": tok.get("channel_id", ""),
             "channel_title": tok.get("channel_title", ""),
             "has_gemini_key": bool(sec.get("gemini_api_key")),
+            "has_ai_key": bool(sec.get("ai_api_key") or sec.get("gemini_api_key")),
+            "ai_provider": sec.get("ai_provider", "gemini"),
+            "ai_base_url": sec.get("ai_base_url", ""),
+            "ai_model": sec.get("ai_model", ""),
+            "ai_account_label": sec.get("ai_account_label", ""),
+            "ai_presets": AI_PROVIDER_PRESETS,
             "has_client_id": bool(sec.get("client_id")),
             "has_client_secret": bool(sec.get("client_secret")),
             "redirect_uri": f"{self._get_origin_base()}/api/youtube/oauth_callback",
@@ -1649,6 +1661,11 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             gemini_api_key=data.get("gemini_api_key"),
             client_id=data.get("client_id"),
             client_secret=data.get("client_secret"),
+            ai_provider=data.get("ai_provider"),
+            ai_api_key=data.get("ai_api_key"),
+            ai_base_url=data.get("ai_base_url"),
+            ai_model=data.get("ai_model"),
+            ai_account_label=data.get("ai_account_label"),
         )
         self.handle_youtube_status()
 
@@ -1714,12 +1731,57 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         YT_AI_STORE.clear_tokens()
         self.send_json({"success": True, "connected": False})
 
+    def handle_ai_test_connection(self):
+        data = self.read_json_body()
+        sec = YT_AI_STORE.get_secrets()
+        saved_prov = (sec.get("ai_provider") or "gemini").strip().lower()
+        ai_provider = (data.get("ai_provider") or saved_prov).strip().lower()
+        explicit_key = (data.get("ai_api_key") or data.get("gemini_api_key") or "").strip()
+        if explicit_key:
+            ai_key = explicit_key
+        elif ai_provider == saved_prov:
+            ai_key = (sec.get("ai_api_key") or (sec.get("gemini_api_key") if ai_provider == "gemini" else "") or "").strip()
+        elif ai_provider == "gemini":
+            ai_key = (sec.get("gemini_api_key") or "").strip()
+        else:
+            ai_key = ""
+        ai_base = (data.get("ai_base_url") or (sec.get("ai_base_url") if ai_provider == saved_prov else "") or "").strip()
+        ai_model = (data.get("ai_model") or (sec.get("ai_model") if ai_provider == saved_prov else "") or "").strip()
+        res = test_ai_connection(
+            ai_provider=ai_provider,
+            api_key=ai_key,
+            base_url=ai_base,
+            model=ai_model,
+        )
+        self.send_json(res, status=200 if res.get("success") else 400)
+
     def handle_ai_generate_metadata(self):
         data = self.read_json_body()
         sec = YT_AI_STORE.get_secrets()
-        gemini_key = (data.get("gemini_api_key") or sec.get("gemini_api_key") or "").strip()
-        if data.get("gemini_api_key"):
-            YT_AI_STORE.save_secrets(gemini_api_key=gemini_key)
+        saved_prov = (sec.get("ai_provider") or "gemini").strip().lower()
+        ai_provider = (data.get("ai_provider") or saved_prov).strip().lower()
+        gemini_key = (data.get("gemini_api_key") or (sec.get("gemini_api_key") if ai_provider == "gemini" else "") or "").strip()
+        explicit_key = (data.get("ai_api_key") or data.get("gemini_api_key") or "").strip()
+        if explicit_key:
+            ai_key = explicit_key
+        elif ai_provider == saved_prov:
+            ai_key = (sec.get("ai_api_key") or gemini_key or "").strip()
+        elif ai_provider == "gemini":
+            ai_key = gemini_key
+        else:
+            ai_key = ""
+        ai_base = (data.get("ai_base_url") or (sec.get("ai_base_url") if ai_provider == saved_prov else "") or "").strip()
+        ai_model = (data.get("ai_model") or (sec.get("ai_model") if ai_provider == saved_prov else "") or "").strip()
+
+        if any(k in data for k in ("ai_provider", "ai_api_key", "ai_base_url", "ai_model", "gemini_api_key", "ai_account_label")):
+            YT_AI_STORE.save_secrets(
+                gemini_api_key=gemini_key or None,
+                ai_provider=ai_provider,
+                ai_api_key=ai_key or None,
+                ai_base_url=ai_base or None,
+                ai_model=ai_model or None,
+                ai_account_label=data.get("ai_account_label"),
+            )
 
         clip_path = self._resolve_output_clip_path(
             data.get("clip_name", ""),
@@ -1738,6 +1800,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         mock_gemini = self._resolve_local_mock_base(data.get("_test_mock_gemini_base"))
         result = generate_ai_metadata_for_clip(
             gemini_api_key=gemini_key,
+            ai_provider=ai_provider,
+            ai_api_key=ai_key,
+            ai_base_url=mock_gemini or ai_base,
+            ai_model=ai_model,
             series_title=data.get("series_title") or data.get("folder_name") or "ShortsSeries",
             part_index=int(data.get("part_index", 1)),
             total_parts=int(data.get("total_parts", 1)),
@@ -1808,16 +1874,22 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def handle_youtube_schedule_slots(self):
         data = self.read_json_body()
-        count = int(data.get("count", 0))
-        slots = compute_schedule_timestamps(
-            count,
-            mode=data.get("mode", "interval"),
-            start_iso=data.get("start_iso", ""),
-            interval_hours=float(data.get("interval_hours", 4.0)),
-            daily_slots=data.get("daily_slots"),
-            tz_offset_minutes=int(data.get("tz_offset_minutes", 0)),
-        )
-        self.send_json({"success": True, "timestamps": slots})
+        try:
+            count = int(data.get("count", 0))
+            slots = compute_schedule_timestamps(
+                count,
+                mode=data.get("mode", "daily_slots"),
+                start_iso=data.get("start_iso", ""),
+                interval_hours=float(data.get("interval_hours", 4.0)),
+                daily_slots=data.get("daily_slots"),
+                tz_offset_minutes=int(data.get("tz_offset_minutes", 0)),
+                max_per_day=int(data.get("max_per_day", 0)),
+                skip_weekdays=data.get("skip_weekdays"),
+                skip_dates=data.get("skip_dates"),
+            )
+            self.send_json({"success": True, "timestamps": slots})
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, status=400)
 
     def handle_youtube_create_playlist(self):
         data = self.read_json_body()

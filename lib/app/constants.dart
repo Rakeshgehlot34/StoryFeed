@@ -55,6 +55,11 @@ class AppConstants {
   static const String prefKeyLowStorageThreshold = 'pref_low_storage_threshold';
   static const String prefKeyProjectsHistory = 'pref_projects_history';
   static const String prefKeyGeminiApiKey = 'pref_gemini_api_key';
+  static const String prefKeyAiProvider = 'pref_ai_provider';
+  static const String prefKeyAiApiKey = 'pref_ai_api_key';
+  static const String prefKeyAiBaseUrl = 'pref_ai_base_url';
+  static const String prefKeyAiModel = 'pref_ai_model';
+  static const String prefKeyAiAccountLabel = 'pref_ai_account_label';
   static const String prefKeyYouTubeClientId = 'pref_youtube_client_id';
   static const String prefKeyYouTubeChannelTitle = 'pref_youtube_channel_title';
   static const String prefKeyYouTubePublishQueue =

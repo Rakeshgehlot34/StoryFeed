@@ -111,20 +111,81 @@ class YouTubeCredentialsStore {
     return null;
   }
 
-  Future<({String geminiKey, String clientId, YouTubeChannelInfo? channel})>
-      loadSnapshot() async {
+  Future<
+      ({
+        String geminiKey,
+        String clientId,
+        YouTubeChannelInfo? channel,
+        YouTubeAiSettings aiSettings,
+      })> loadSnapshot() async {
     final g = await getGeminiApiKey();
     final c = await getClientId();
     final t = await readTokens();
-    return (geminiKey: g, clientId: c, channel: t?.toChannelInfo());
+    final ai = await getAiSettings();
+    return (
+      geminiKey: g,
+      clientId: c,
+      channel: t?.toChannelInfo(),
+      aiSettings: ai,
+    );
+  }
+
+  Future<YouTubeAiSettings> getAiSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final provider = YouTubeAiProvider.fromName(
+      prefs.getString(AppConstants.prefKeyAiProvider),
+    );
+    final rawAiKey = prefs.getString(AppConstants.prefKeyAiApiKey) ?? '';
+    final legacyGemini =
+        prefs.getString(AppConstants.prefKeyGeminiApiKey) ?? '';
+    final effectiveKey = rawAiKey.isNotEmpty
+        ? rawAiKey
+        : (provider == YouTubeAiProvider.gemini ? legacyGemini : '');
+    return YouTubeAiSettings(
+      provider: provider,
+      apiKey: effectiveKey,
+      baseUrl: prefs.getString(AppConstants.prefKeyAiBaseUrl) ?? '',
+      model: prefs.getString(AppConstants.prefKeyAiModel) ?? '',
+      accountLabel: prefs.getString(AppConstants.prefKeyAiAccountLabel) ?? '',
+    );
+  }
+
+  Future<void> saveAiSettings(YouTubeAiSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      AppConstants.prefKeyAiProvider,
+      settings.provider.name,
+    );
+    await prefs.setString(AppConstants.prefKeyAiApiKey, settings.apiKey.trim());
+    await prefs.setString(
+      AppConstants.prefKeyAiBaseUrl,
+      settings.baseUrl.trim(),
+    );
+    await prefs.setString(AppConstants.prefKeyAiModel, settings.model.trim());
+    await prefs.setString(
+      AppConstants.prefKeyAiAccountLabel,
+      settings.accountLabel.trim(),
+    );
+    if (settings.provider == YouTubeAiProvider.gemini &&
+        settings.apiKey.trim().isNotEmpty) {
+      await prefs.setString(
+        AppConstants.prefKeyGeminiApiKey,
+        settings.apiKey.trim(),
+      );
+    }
   }
 
   Future<void> saveAll({
     required String clientId,
     required String geminiKey,
+    YouTubeAiSettings? aiSettings,
   }) async {
     await saveClientId(clientId);
-    await saveGeminiApiKey(geminiKey);
+    if (aiSettings != null) {
+      await saveAiSettings(aiSettings);
+    } else {
+      await saveGeminiApiKey(geminiKey);
+    }
   }
 
   Future<void> saveTokens(YouTubeTokenRecord record) async {
