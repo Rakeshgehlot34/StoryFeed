@@ -646,6 +646,9 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
     final video = ref.watch(videoPickerControllerProvider).valueOrNull;
     final firstPartMessage =
         plan.items.isNotEmpty ? plan.items.first.resolvedMessage : null;
+    final firstPartSecondary = plan.items.isNotEmpty
+        ? plan.items.first.resolvedSecondaryMessage
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -662,6 +665,7 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
           backgroundSpec: plan.backgroundSpec,
           overlaySpec: plan.overlaySpec,
           previewText: firstPartMessage,
+          secondaryPreviewText: firstPartSecondary,
           sourceWidth: video?.width ?? 1920,
           sourceHeight: video?.height ?? 1080,
           verticalPosition: plan.verticalPosition,

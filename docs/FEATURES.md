@@ -291,5 +291,19 @@ Designed for scaling seamlessly from 15-second clips to 2-hour longform videos.
 - Compound performance indexes and foreign keys with cascade deletion.
 - Real-time SQL aggregation for dashboard statistics (`DashboardStatsRepository`).
 
+---
+
+## 16. Section Overlays, Export Recovery & AI Scheduled YouTube Publishing
+
+- **Section-Level Custom Overlays (`OverlaySpec` + `OverlayRenderer`):**
+  - Independent add/deny toggles for **Parts 1 ➔ Second-Last (`midPartsMessage`, default `"To Be Continued..."`)** and **Final / Last Part (`lastPartMessage`, default `"The End"`)**.
+  - Supports **Show Both (Top + Bottom)** (composite dual safe-zone pills rendered into a single transparent PNG) or **Replace Part Label**.
+- **Resilient Config/Plan Resume & Per-Part Failure Recovery:**
+  - `ExportJobRecord` persists serialized `SplitConfig` and `ClipPlan` via `ExportConfigSerializer`, restoring resolution (including 4K), canvas, blur/color backgrounds, and custom overlays cleanly when resuming interrupted jobs.
+  - On processing errors, `ExportRecoveryDialog` offers **Retry From Part K**, **Skip Part K & Continue**, or **Back to Plan Review** (pre-selecting unfinished clips from `failedPartIndex` while leaving already-saved clips unchecked).
+- **Gemini AI Metadata & Sequential YouTube Studio Publisher (`/youtube-publish` & Web Step 7):**
+  - Analyzes representative JPEG keyframes (`VideoProcessor.captureSingleFrame` / FFmpeg) + series context via Google Gemini API (with deterministic offline SEO fallback) to generate reach-optimized titles ($\le 100$ chars with `#Shorts`), continuity descriptions, hashtags, and capped tags ($\le 500$ chars).
+  - Schedules clips sequentially one-by-one using YouTube Data API v3 chunked resumable uploads (`uploadType=resumable`), `status.privacyStatus = "private"` + UTC ISO-8601 `status.publishAt` (interval hours or daily time slots), and optional Series Playlist auto-linking (`playlists.insert` + `playlistItems.insert`), backed by PKCE OAuth and queue checkpoint recovery.
+
 
 

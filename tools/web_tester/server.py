@@ -24,6 +24,23 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from youtube_ai_service import (  # noqa: E402
+    CATEGORY_CHOICES,
+    YOUTUBE_API_BASE,
+    YOUTUBE_UPLOAD_URL,
+    YouTubeAiConfigStore,
+    add_video_to_playlist,
+    compute_schedule_timestamps,
+    create_youtube_playlist,
+    generate_ai_metadata_for_clip,
+    normalize_youtube_metadata,
+    upload_video_resumable,
+)
+
 # Directories
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent.parent
@@ -34,6 +51,7 @@ SAMPLES_DIR = BASE_DIR / "samples"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+YT_AI_STORE = YouTubeAiConfigStore(BASE_DIR)
 
 # Asynchronous FFmpeg export job registry (eliminates long idle HTTP connections)
 JOBS_LOCK = threading.Lock()
@@ -990,6 +1008,14 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_existing_clips(url)
             return
 
+        if path == "/api/youtube/status":
+            self.handle_youtube_status()
+            return
+
+        if path == "/api/youtube/oauth_callback":
+            self.handle_youtube_oauth_callback(url)
+            return
+
         if path.startswith("/api/job/"):
             job_id = path[len("/api/job/"):]
             self.handle_job_status(job_id)
@@ -1055,6 +1081,34 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/process":
             self.handle_process()
+            return
+
+        if path == "/api/youtube/config":
+            self.handle_youtube_config()
+            return
+
+        if path == "/api/youtube/auth_start":
+            self.handle_youtube_auth_start()
+            return
+
+        if path == "/api/youtube/disconnect":
+            self.handle_youtube_disconnect()
+            return
+
+        if path == "/api/ai/generate_metadata":
+            self.handle_ai_generate_metadata()
+            return
+
+        if path == "/api/youtube/schedule_slots":
+            self.handle_youtube_schedule_slots()
+            return
+
+        if path == "/api/youtube/create_playlist":
+            self.handle_youtube_create_playlist()
+            return
+
+        if path == "/api/youtube/publish_single_start":
+            self.handle_youtube_publish_single_start()
             return
 
         self.send_error(404, "Endpoint not found")
@@ -1518,6 +1572,291 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except Exception:
             return {}
+
+    def _get_origin_base(self):
+        host = self.headers.get("Host") or "localhost:8080"
+        return f"http://{host}"
+
+    def _resolve_output_clip_path(self, clip_name, folder_name=""):
+        if not clip_name:
+            return None
+        safe_name = os.path.basename(str(clip_name))
+        if folder_name:
+            safe_folder = re.sub(r'[^a-zA-Z0-9_-]', '_', str(folder_name))
+            cand = OUTPUTS_DIR / safe_folder / safe_name
+            if cand.exists():
+                return cand
+        direct = OUTPUTS_DIR / safe_name
+        if direct.exists():
+            return direct
+        found = list(OUTPUTS_DIR.glob(f"**/{safe_name}"))
+        return found[0] if found else None
+
+    @staticmethod
+    def _resolve_local_mock_base(raw_base):
+        if not raw_base:
+            return None
+        s = str(raw_base).strip()
+        if s.startswith("http://127.0.0.1:") or s.startswith("http://localhost:"):
+            return s.rstrip("/")
+        return None
+
+    def handle_youtube_status(self):
+        tok = YT_AI_STORE.get_tokens()
+        sec = YT_AI_STORE.get_secrets()
+        self.send_json({
+            "connected": bool(tok.get("access_token")),
+            "channel_id": tok.get("channel_id", ""),
+            "channel_title": tok.get("channel_title", ""),
+            "has_gemini_key": bool(sec.get("gemini_api_key")),
+            "has_client_id": bool(sec.get("client_id")),
+            "has_client_secret": bool(sec.get("client_secret")),
+            "redirect_uri": f"{self._get_origin_base()}/api/youtube/oauth_callback",
+            "categories": CATEGORY_CHOICES,
+        })
+
+    def handle_youtube_config(self):
+        data = self.read_json_body()
+        YT_AI_STORE.save_secrets(
+            gemini_api_key=data.get("gemini_api_key"),
+            client_id=data.get("client_id"),
+            client_secret=data.get("client_secret"),
+        )
+        self.handle_youtube_status()
+
+    def handle_youtube_auth_start(self):
+        data = self.read_json_body()
+        sec = YT_AI_STORE.get_secrets()
+        client_id = (data.get("client_id") or sec.get("client_id") or "").strip()
+        client_secret = (data.get("client_secret") or sec.get("client_secret") or "").strip()
+        if not client_id:
+            self.send_json({"error": "Google OAuth Client ID is required before connecting YouTube."}, status=400)
+            return
+        YT_AI_STORE.save_secrets(client_id=client_id, client_secret=client_secret)
+        redirect_uri = f"{self._get_origin_base()}/api/youtube/oauth_callback"
+        auth_url = YT_AI_STORE.build_auth_url(client_id, client_secret, redirect_uri)
+        self.send_json({"success": True, "auth_url": auth_url, "redirect_uri": redirect_uri})
+
+    def handle_youtube_oauth_callback(self, url):
+        query = urllib.parse.parse_qs(url.query)
+        err = (query.get("error", [""])[0] or "").strip()
+        if err:
+            html_err = (
+                f"<html><body style='font-family:sans-serif;background:#12131c;color:#fff;padding:32px'>"
+                f"<h2>YouTube Sign-In Cancelled / Failed</h2><p>{err}</p></body></html>"
+            )
+            self._send_html(html_err, status=400)
+            return
+
+        code = (query.get("code", [""])[0] or "").strip()
+        state_tok = (query.get("state", [""])[0] or "").strip()
+        if not code or not state_tok:
+            self._send_html("<h2>Missing OAuth code or state.</h2>", status=400)
+            return
+        try:
+            rec = YT_AI_STORE.exchange_oauth_code(code, state_tok)
+            ch = rec.get("channel_title", "YouTube Channel")
+            html_ok = (
+                "<html><body style='font-family:sans-serif;background:#12131c;color:#4ADE80;padding:32px;text-align:center'>"
+                f"<h2>Connected to {ch}!</h2>"
+                "<p style='color:#cbd5e1'>You can close this window and return to ShortsSplitter.</p>"
+                "<script>if(window.opener){window.opener.postMessage({type:'youtube_oauth_done',connected:true},'*');}"
+                "setTimeout(()=>window.close(),1200);</script></body></html>"
+            )
+            self._send_html(html_ok, status=200)
+        except Exception as exc:
+            html_fail = (
+                "<html><body style='font-family:sans-serif;background:#12131c;color:#FCA5A5;padding:32px'>"
+                f"<h2>OAuth Connection Error</h2><pre>{exc}</pre></body></html>"
+            )
+            self._send_html(html_fail, status=500)
+
+    def _send_html(self, html_str, status=200):
+        body = html_str.encode("utf-8")
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def handle_youtube_disconnect(self):
+        YT_AI_STORE.clear_tokens()
+        self.send_json({"success": True, "connected": False})
+
+    def handle_ai_generate_metadata(self):
+        data = self.read_json_body()
+        sec = YT_AI_STORE.get_secrets()
+        gemini_key = (data.get("gemini_api_key") or sec.get("gemini_api_key") or "").strip()
+        if data.get("gemini_api_key"):
+            YT_AI_STORE.save_secrets(gemini_api_key=gemini_key)
+
+        clip_path = self._resolve_output_clip_path(
+            data.get("clip_name", ""),
+            data.get("folder_name", ""),
+        )
+        mock_gemini = self._resolve_local_mock_base(data.get("_test_mock_gemini_base"))
+        result = generate_ai_metadata_for_clip(
+            gemini_api_key=gemini_key,
+            series_title=data.get("series_title") or data.get("folder_name") or "ShortsSeries",
+            part_index=int(data.get("part_index", 1)),
+            total_parts=int(data.get("total_parts", 1)),
+            niche=data.get("niche") or "Entertainment",
+            language=data.get("language") or "English",
+            clip_path=str(clip_path) if clip_path else "",
+            clip_duration=float(data.get("duration") or 0.0),
+            overlay_text=data.get("overlay_text") or "",
+            playlist_url=data.get("playlist_url") or "",
+            previous_title=data.get("previous_title") or "",
+            ffmpeg_bin=FFMPEG,
+            gemini_base_url=mock_gemini or "https://generativelanguage.googleapis.com/v1beta",
+        )
+        self.send_json({"success": True, **result})
+
+    def handle_youtube_schedule_slots(self):
+        data = self.read_json_body()
+        count = int(data.get("count", 0))
+        slots = compute_schedule_timestamps(
+            count,
+            mode=data.get("mode", "interval"),
+            start_iso=data.get("start_iso", ""),
+            interval_hours=float(data.get("interval_hours", 4.0)),
+            daily_slots=data.get("daily_slots"),
+            tz_offset_minutes=int(data.get("tz_offset_minutes", 0)),
+        )
+        self.send_json({"success": True, "timestamps": slots})
+
+    def handle_youtube_create_playlist(self):
+        data = self.read_json_body()
+        title = (data.get("title") or "").strip()
+        if not title:
+            self.send_json({"error": "Playlist title is required."}, status=400)
+            return
+        mock_api = self._resolve_local_mock_base(data.get("_test_mock_api_base"))
+        try:
+            access_token = (
+                "mock_access_token"
+                if mock_api
+                else YT_AI_STORE.ensure_valid_access_token()
+            )
+            pl = create_youtube_playlist(
+                access_token=access_token,
+                title=title,
+                description=data.get("description", ""),
+                privacy_status=data.get("privacy_status", "public"),
+                api_base=mock_api or YOUTUBE_API_BASE,
+            )
+            self.send_json({"success": True, **pl})
+        except Exception as exc:
+            self.send_json({"error": f"Failed to create playlist: {exc}"}, status=500)
+
+    def handle_youtube_publish_single_start(self):
+        data = self.read_json_body()
+        clip_name = data.get("clip_name", "")
+        folder_name = data.get("folder_name", "")
+        clip_path = self._resolve_output_clip_path(clip_name, folder_name)
+        if not clip_path or not clip_path.exists():
+            self.send_json({"error": f"Clip file not found on disk: {clip_name}"}, status=400)
+            return
+
+        mock_api = self._resolve_local_mock_base(data.get("_test_mock_api_base"))
+        mock_upload = self._resolve_local_mock_base(data.get("_test_mock_upload_base"))
+        try:
+            access_token = (
+                "mock_access_token"
+                if (mock_api or mock_upload)
+                else YT_AI_STORE.ensure_valid_access_token()
+            )
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, status=401)
+            return
+
+        _cleanup_expired_jobs()
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        with JOBS_LOCK:
+            JOBS[job_id] = {
+                "job_id": job_id,
+                "status": "running",
+                "progress": 0,
+                "fps": None,
+                "speed": None,
+                "started_at": now,
+                "updated_at": now,
+                "result": None,
+                "error": None,
+                "status_code": 200,
+            }
+
+        def _progress_cb(pct):
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if job is not None and job.get("status") == "running":
+                    job["progress"] = pct
+                    job["updated_at"] = time.time()
+
+        def _worker():
+            try:
+                norm = normalize_youtube_metadata(
+                    data,
+                    series_title=data.get("series_title") or folder_name or "Shorts",
+                    part_index=int(data.get("part_index", 1)),
+                    total_parts=int(data.get("total_parts", 1)),
+                    playlist_url=data.get("playlist_url", ""),
+                )
+                snippet = {
+                    "title": norm["title"],
+                    "description": norm["description"],
+                    "tags": norm["tags"],
+                    "categoryId": norm["categoryId"],
+                }
+                if data.get("default_language"):
+                    snippet["defaultLanguage"] = str(data["default_language"]).strip()
+
+                up_res = upload_video_resumable(
+                    access_token=access_token,
+                    file_path=clip_path,
+                    snippet=snippet,
+                    publish_mode=data.get("publish_mode", "scheduled"),
+                    publish_at_iso=data.get("publish_at", ""),
+                    made_for_kids=bool(data.get("made_for_kids", False)),
+                    progress_cb=_progress_cb,
+                    upload_url_base=(
+                        f"{mock_upload}/upload/youtube/v3/videos"
+                        if mock_upload
+                        else YOUTUBE_UPLOAD_URL
+                    ),
+                )
+                playlist_id = (data.get("playlist_id") or "").strip()
+                if playlist_id:
+                    add_video_to_playlist(
+                        access_token=access_token,
+                        playlist_id=playlist_id,
+                        video_id=up_res["video_id"],
+                        api_base=mock_api or YOUTUBE_API_BASE,
+                    )
+                    up_res["playlist_id"] = playlist_id
+
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        job["status"] = "done"
+                        job["progress"] = 100
+                        job["updated_at"] = time.time()
+                        job["result"] = {"success": True, **up_res, "snippet": snippet}
+            except Exception as exc:
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        job["status"] = "error"
+                        job["status_code"] = 500
+                        job["error"] = str(exc)
+                        job["updated_at"] = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self.send_json({"success": True, "job_id": job_id}, status=202)
 
 
 def run_server(port=8080):

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Section Overlays & Dual Safe-Zone Badges (Web & Mobile):**
+  - Independent add/deny toggles for middle-parts messages (`To Be Continued...` on Parts `1..N-1`) and final-part messages (`The End` on Part `N`) with `Show Both (Top + Bottom)` vs `Replace Part Label` mode and dual-pill transparent PNG compositing in `OverlayRenderer` and Web `create_text_overlay_png`.
+- **Fail-Safe Export Resume & Error Recovery (Mobile & Web):**
+  - Added `ExportConfigSerializer` to persist full `SplitConfig` and `ClipPlan` inside `ExportJobRecord` so `resumeInterruptedJob()` preserves 4K/1080p resolution, canvas fit, backgrounds, and overlays.
+  - Added `ExportRecoveryDialog` on `ProcessingScreen` (`Retry From Part K`, `Skip Part K & Continue`, `Back to Plan Review` selecting unfinished parts cleanly) and matching `#exportRecoveryModal` + `localStorage` checkpoints in Web Tester.
+- **Gemini AI Shorts SEO & Sequential YouTube Studio Scheduler (Web & Mobile):**
+  - Implemented `YouTubeMetadataNormalizer`, `YouTubeScheduleCalculator`, `GeminiMetadataService` (multimodal keyframe analysis + offline smart SEO fallback), `YouTubeOAuthService` (PKCE loopback), and chunked resumable `YouTubeUploadService` (`videos.insert` with `publishAt` + `playlists.insert`/`playlistItems.insert`).
+  - Added `/youtube-publish` route (`YouTubePublishScreen`) wired from `ResultsScreen` and `SettingsScreen`, plus Step 7 in `tools/web_tester/` (`youtube_ai_service.py`, `server.py`, `index.html`).
 - **Two-Stage Processing Pipeline for Long Videos:**
   - Added `WorkflowChoiceDialog` on `PlanReviewScreen` recommending "Split first, convert later" for videos $> 20$ minutes or plans $> 20$ parts.
   - Stage 1: Fast stream-copy segment split (`-c copy`) in a single FFmpeg pass, producing raw playable clips immediately. Probes actual cut points, records keyframe-snapped boundaries, and flags parts exceeding 180s with `hasCapViolation`.

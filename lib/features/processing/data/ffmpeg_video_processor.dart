@@ -516,9 +516,11 @@ class FFmpegVideoProcessor implements VideoProcessor {
                   orElse: () => null,
                 );
 
-            if (planItem?.resolvedMessage != null &&
-                planItem!.resolvedMessage!.isNotEmpty &&
-                plan != null) {
+            final hasPrimary = planItem?.resolvedMessage != null &&
+                planItem!.resolvedMessage!.trim().isNotEmpty;
+            final hasSecondary = planItem?.resolvedSecondaryMessage != null &&
+                planItem!.resolvedSecondaryMessage!.trim().isNotEmpty;
+            if ((hasPrimary || hasSecondary) && plan != null) {
               tempOverlayPng = p.join(
                 tempCacheDir.path,
                 'overlay_${segment.index}_${DateTime.now().millisecondsSinceEpoch}.png',
@@ -526,7 +528,10 @@ class FFmpegVideoProcessor implements VideoProcessor {
               _trackedTempFiles.add(tempOverlayPng);
 
               await OverlayRenderer.renderToPngFile(
-                text: planItem.resolvedMessage!,
+                text: planItem.resolvedMessage ?? '',
+                secondaryText: planItem.resolvedSecondaryMessage,
+                secondaryPosition:
+                    plan.overlaySpec.position.oppositeVerticalPosition,
                 width: plan.canvasSpec.width,
                 height: plan.canvasSpec.height,
                 overlaySpec: plan.overlaySpec,

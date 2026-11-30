@@ -1,0 +1,440 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shorts_splitter/features/output/domain/models/exported_clip.dart';
+import 'package:shorts_splitter/features/youtube/data/gemini_metadata_service.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_credentials_store.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_oauth_service.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_upload_service.dart';
+import 'package:shorts_splitter/features/youtube/domain/models/youtube_publish_models.dart';
+import 'package:shorts_splitter/features/youtube/domain/youtube_metadata_normalizer.dart';
+import 'package:shorts_splitter/features/youtube/domain/youtube_schedule_calculator.dart';
+import 'package:shorts_splitter/features/youtube/presentation/screens/youtube_publish_screen.dart';
+import '../../fakes/fake_video_processor.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    HttpOverrides.global = null;
+  });
+
+  setUp(() {
+    HttpOverrides.global = null;
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('YouTubeScheduleCalculator & MetadataNormalizer Tests', () {
+    test('Interval scheduling produces sequential future UTC timestamps', () {
+      final nowUtc = DateTime.utc(2026, 11, 30, 10, 0);
+      final config = ScheduleCadenceConfig(
+        publishMode: YouTubePublishMode.interval,
+        startLocal: DateTime.utc(2026, 11, 30, 12, 0),
+        intervalHours: 4.0,
+      );
+
+      final slots = YouTubeScheduleCalculator.computeTimestamps(
+        count: 3,
+        config: config,
+        nowUtcOverride: nowUtc,
+      );
+
+      expect(
+        slots,
+        equals([
+          '2026-11-30T12:00:00Z',
+          '2026-11-30T16:00:00Z',
+          '2026-11-30T20:00:00Z',
+        ]),
+      );
+    });
+
+    test('Past start times clamp safely forward >= now + 5m', () {
+      final nowUtc = DateTime.utc(2026, 11, 30, 10, 0);
+      final config = ScheduleCadenceConfig(
+        publishMode: YouTubePublishMode.interval,
+        startLocal: DateTime.utc(2026, 11, 29, 8, 0),
+        intervalHours: 2.0,
+      );
+
+      final slots = YouTubeScheduleCalculator.computeTimestamps(
+        count: 2,
+        config: config,
+        nowUtcOverride: nowUtc,
+      );
+
+      expect(slots.first, equals('2026-11-30T10:05:00Z'));
+      expect(slots.last, equals('2026-11-30T12:05:00Z'));
+    });
+
+    test('Daily slots wrap cleanly across days in chronological order', () {
+      final nowUtc = DateTime.utc(2026, 11, 30, 15, 0);
+      final config = ScheduleCadenceConfig(
+        publishMode: YouTubePublishMode.dailySlots,
+        startLocal: DateTime.utc(2026, 11, 30, 16, 0),
+        dailySlots: const ['12:00', '18:00', '21:00'],
+      );
+
+      final slots = YouTubeScheduleCalculator.computeTimestamps(
+        count: 4,
+        config: config,
+        nowUtcOverride: nowUtc,
+      );
+
+      expect(
+        slots,
+        equals([
+          '2026-11-30T18:00:00Z',
+          '2026-11-30T21:00:00Z',
+          '2026-12-01T12:00:00Z',
+          '2026-12-01T18:00:00Z',
+        ]),
+      );
+    });
+
+    test('YouTubeMetadataNormalizer enforces #Shorts and character limits', () {
+      final longTitle = 'A' * 120;
+      final lotsOfTags = List.generate(40, (i) => 'action_movie_keyword_$i');
+
+      final res = YouTubeMetadataNormalizer.normalize(
+        rawTitle: longTitle,
+        rawDescription: 'Scene recap highlight!',
+        rawTags: lotsOfTags,
+        categoryId: '24',
+        seriesTitle: 'Jailer_2',
+        partIndex: 2,
+        totalParts: 10,
+        playlistUrl: 'https://www.youtube.com/playlist?list=PL123',
+      );
+
+      expect(res.title.length <= 100, isTrue);
+      expect(res.title.endsWith('#Shorts'), isTrue);
+      expect(res.description, contains('PL123'));
+      expect(res.description, contains('#Shorts'));
+      expect(res.tags.join(',').length <= 500, isTrue);
+    });
+  });
+
+  group('Gemini, PKCE OAuth, and Resumable YouTube Upload Mock Server Tests',
+      () {
+    test(
+      'GeminiMetadataService calls Gemini API and falls back cleanly when unconfigured',
+      () async {
+        final mockGemini =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        mockGemini.listen((req) async {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {
+                        'text': jsonEncode({
+                          'title': 'He Escaped At The Last Second',
+                          'description': 'Part 1 thriller scene recap.',
+                          'tags': ['thriller', 'action', 'movieclips'],
+                          'categoryId': '1',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+          await req.response.close();
+        });
+
+        try {
+          final svc = GeminiMetadataService(
+            videoProcessor: FakeVideoProcessor(),
+            geminiBaseUrl: 'http://127.0.0.1:${mockGemini.port}',
+          );
+          const item = YouTubePublishItem(
+            partIndex: 1,
+            totalParts: 4,
+            clipPath: '',
+            clipName: 'clip_001.mp4',
+            durationSeconds: 60.0,
+            title: 'Init',
+            description: 'Init',
+          );
+          final cadence = ScheduleCadenceConfig(
+            startLocal: DateTime.utc(2026, 12, 1, 12, 0),
+            seriesTitle: 'Action Cut',
+          );
+
+          final aiRes = await svc.generateForClip(
+            geminiApiKey: 'test_gemini_key',
+            item: item,
+            cadence: cadence,
+          );
+          expect(aiRes.source, equals('gemini'));
+          expect(aiRes.title, equals('He Escaped At The Last Second #Shorts'));
+          expect(aiRes.categoryId, equals('1'));
+
+          final fallbackRes = await svc.generateForClip(
+            geminiApiKey: '',
+            item: item,
+            cadence: cadence,
+          );
+          expect(fallbackRes.source, equals('offline_fallback'));
+          expect(fallbackRes.title, contains('#Shorts'));
+        } finally {
+          await mockGemini.close(force: true);
+        }
+      },
+    );
+
+    test(
+      'YouTubeOAuthService executes PKCE loopback handshake & stores channel tokens',
+      () async {
+        final tmpDir = await Directory.systemTemp.createTemp('yt_oauth_test_');
+        final mockGoogle =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        mockGoogle.listen((req) async {
+          req.response.headers.contentType = ContentType.json;
+          if (req.uri.path == '/token') {
+            req.response.write(
+              jsonEncode({
+                'access_token': 'acc_tok_123',
+                'refresh_token': 'ref_tok_456',
+                'expires_in': 3600,
+              }),
+            );
+          } else if (req.uri.path == '/channels') {
+            req.response.write(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': 'UC_TEST_99',
+                    'snippet': {'title': 'StoryFeed Creator Lab'},
+                  },
+                ],
+              }),
+            );
+          }
+          await req.response.close();
+        });
+
+        try {
+          final store = YouTubeCredentialsStore(overrideDirectory: tmpDir);
+          final oauth = YouTubeOAuthService(
+            store: store,
+            authEndpoint: 'http://127.0.0.1:${mockGoogle.port}/auth',
+            tokenEndpoint: 'http://127.0.0.1:${mockGoogle.port}/token',
+            apiBaseUrl: 'http://127.0.0.1:${mockGoogle.port}',
+            openUrlOverride: (authUrl) async {
+              final uri = Uri.parse(authUrl);
+              final redirect = Uri.parse(uri.queryParameters['redirect_uri']!);
+              final state = uri.queryParameters['state']!;
+              final client = HttpClient();
+              final cbReq = await client.getUrl(
+                redirect.replace(
+                  queryParameters: {'code': 'auth_code_xyz', 'state': state},
+                ),
+              );
+              final cbRes = await cbReq.close();
+              await cbRes.drain<void>();
+              client.close(force: true);
+            },
+          );
+
+          final rec = await oauth.connectChannel(clientId: 'client_id_abc');
+          expect(rec.accessToken, equals('acc_tok_123'));
+          expect(rec.refreshToken, equals('ref_tok_456'));
+          expect(rec.channelId, equals('UC_TEST_99'));
+          expect(rec.channelTitle, equals('StoryFeed Creator Lab'));
+        } finally {
+          await mockGoogle.close(force: true);
+          await tmpDir.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'YouTubeUploadService streams resumable chunks with private + publishAt scheduling and playlist insert',
+      () async {
+        final tmpDir = await Directory.systemTemp.createTemp('yt_up_test_');
+        final fakeMp4 = File('${tmpDir.path}/clip_001.mp4');
+        await fakeMp4.writeAsBytes(List<int>.filled(70000, 42));
+
+        final receivedMeta = <Map<String, Object?>>[];
+        final mockYt = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var chunksSeen = 0;
+
+        mockYt.listen((req) async {
+          final body = await req.fold<List<int>>([], (a, b) => a..addAll(b));
+          if (req.method == 'POST' && req.uri.path == '/upload/videos') {
+            receivedMeta.add(
+              Map<String, Object?>.from(
+                jsonDecode(utf8.decode(body)) as Map,
+              ),
+            );
+            req.response.statusCode = HttpStatus.ok;
+            req.response.headers.set(
+              HttpHeaders.locationHeader,
+              'http://127.0.0.1:${mockYt.port}/resumable_session_1',
+            );
+          } else if (req.method == 'PUT' &&
+              req.uri.path == '/resumable_session_1') {
+            chunksSeen++;
+            if (chunksSeen == 1) {
+              req.response.statusCode = 308;
+              req.response.headers.set('range', 'bytes=0-${body.length - 1}');
+            } else {
+              req.response.statusCode = HttpStatus.ok;
+              req.response.headers.contentType = ContentType.json;
+              req.response.write(jsonEncode({'id': 'YT_VIDEO_888'}));
+            }
+          } else if (req.uri.path == '/playlists') {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.headers.contentType = ContentType.json;
+            req.response.write(jsonEncode({'id': 'PL_SERIES_77'}));
+          } else if (req.uri.path == '/playlistItems') {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.headers.contentType = ContentType.json;
+            req.response.write(jsonEncode({'id': 'PLI_1'}));
+          }
+          await req.response.close();
+        });
+
+        try {
+          final uploader = YouTubeUploadService(
+            apiBaseUrl: 'http://127.0.0.1:${mockYt.port}',
+            uploadUrl: 'http://127.0.0.1:${mockYt.port}/upload/videos',
+            chunkSizeBytes: 40000,
+          );
+          final cadence = ScheduleCadenceConfig(
+            publishMode: YouTubePublishMode.interval,
+            startLocal: DateTime.utc(2026, 12, 1, 14, 0),
+            seriesTitle: 'Demo_Series',
+          );
+          const item = YouTubePublishItem(
+            partIndex: 1,
+            totalParts: 2,
+            clipPath: '',
+            clipName: 'clip_001.mp4',
+            durationSeconds: 30.0,
+            title: 'Part 1 Test Hook #Shorts',
+            description: 'Hook desc',
+            tags: ['demo', 'shorts'],
+            publishAtUtc: '2026-12-01T14:00:00Z',
+          );
+
+          final pl = await uploader.createPlaylist(
+            accessToken: 'tok',
+            title: 'Demo Series',
+            description: 'All parts',
+          );
+          expect(pl.playlistId, equals('PL_SERIES_77'));
+
+          final result = await uploader.uploadClipResumable(
+            accessToken: 'tok',
+            item: YouTubePublishItem(
+              partIndex: item.partIndex,
+              totalParts: item.totalParts,
+              clipPath: fakeMp4.path,
+              clipName: item.clipName,
+              durationSeconds: item.durationSeconds,
+              title: item.title,
+              description: item.description,
+              tags: item.tags,
+              publishAtUtc: item.publishAtUtc,
+            ),
+            cadence: cadence,
+            playlistUrl: pl.playlistUrl,
+          );
+          expect(result.videoId, equals('YT_VIDEO_888'));
+          expect(chunksSeen, equals(2));
+
+          final statusMap =
+              Map<String, Object?>.from(receivedMeta.first['status'] as Map);
+          expect(statusMap['privacyStatus'], equals('private'));
+          expect(statusMap['publishAt'], equals('2026-12-01T14:00:00Z'));
+
+          await uploader.addVideoToPlaylist(
+            accessToken: 'tok',
+            playlistId: pl.playlistId,
+            videoId: result.videoId,
+          );
+        } finally {
+          await mockYt.close(force: true);
+          await tmpDir.delete(recursive: true);
+        }
+      },
+    );
+  });
+
+  group('YouTubePublishScreen Widget Tests', () {
+    testWidgets('Renders queue, setup, schedule controls, and edit dialog', (
+      tester,
+    ) async {
+      final clips = [
+        ExportedClip(
+          path: '/movies/clip_001.mp4',
+          fileName: 'clip_001.mp4',
+          partIndex: 1,
+          totalParts: 2,
+          duration: const Duration(seconds: 60),
+          sizeInBytes: 1024,
+          createdAt: DateTime(2026, 11, 30),
+        ),
+        ExportedClip(
+          path: '/movies/clip_002.mp4',
+          fileName: 'clip_002.mp4',
+          partIndex: 2,
+          totalParts: 2,
+          duration: const Duration(seconds: 60),
+          sizeInBytes: 1024,
+          createdAt: DateTime(2026, 11, 30),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: YouTubePublishScreen(
+              initialClips: clips,
+              seriesBaseName: 'Jailer_2',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('YouTube & AI Publish'), findsOneWidget);
+      expect(find.text('YouTube Studio & Gemini AI'), findsOneWidget);
+
+      final queueHeaderFinder = find.text(
+        'Publish Queue (2 clips • 0 scheduled)',
+      );
+      await tester.scrollUntilVisible(
+        queueHeaderFinder,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(queueHeaderFinder, findsOneWidget);
+
+      final editBtn = find.byIcon(Icons.edit_outlined).first;
+      await tester.scrollUntilVisible(
+        editBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(editBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Part 1 Metadata'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+  });
+}

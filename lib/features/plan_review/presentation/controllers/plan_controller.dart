@@ -243,14 +243,21 @@ class PlanReviewController extends Notifier<ClipPlan?> {
     final updatedItems = <ClipPlanItem>[];
     for (int i = 0; i < current.items.length; i++) {
       final item = current.items[i];
-      final text = spec.resolveText(
+      final resolved = spec.resolveStructured(
         partIndex: item.index,
         totalParts: current.items.length,
         baseName: current.baseName,
         specificPartOverride: item.customMessage,
         perPartOverride: item.partLabelOverride,
       );
-      updatedItems.add(item.copyWith(resolvedMessage: text));
+      updatedItems.add(
+        item.copyWith(
+          resolvedMessage: resolved.primaryText,
+          clearResolvedMessage: resolved.primaryText == null,
+          resolvedSecondaryMessage: resolved.secondaryText,
+          clearResolvedSecondaryMessage: resolved.secondaryText == null,
+        ),
+      );
     }
 
     state = current.copyWith(overlaySpec: spec, items: updatedItems);
@@ -265,6 +272,26 @@ class PlanReviewController extends Notifier<ClipPlan?> {
     await prefs.setString(
       AppConstants.prefKeyOverlayPosition,
       spec.position.name,
+    );
+    await prefs.setBool(
+      AppConstants.prefKeyOverlayMidPartsEnabled,
+      spec.midPartsMessageEnabled,
+    );
+    await prefs.setString(
+      AppConstants.prefKeyOverlayMidPartsMessage,
+      spec.midPartsMessage,
+    );
+    await prefs.setBool(
+      AppConstants.prefKeyOverlayLastPartEnabled,
+      spec.lastPartMessageEnabled,
+    );
+    await prefs.setString(
+      AppConstants.prefKeyOverlayLastPartMessage,
+      spec.lastPartMessage,
+    );
+    await prefs.setString(
+      AppConstants.prefKeyOverlayCombineMode,
+      spec.combineMode.name,
     );
   }
 }

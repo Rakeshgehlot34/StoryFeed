@@ -197,13 +197,30 @@ class _PartPreviewDialogState extends ConsumerState<PartPreviewDialog> {
                                     child: VideoPlayer(controller),
                                   ),
                                   // Overlay Text Preview
-                                  if (widget.item.resolvedMessage != null &&
-                                      widget.item.resolvedMessage!
-                                          .isNotEmpty) ...[
-                                    _buildOverlayPreview(
-                                      widget.item.resolvedMessage!,
-                                      widget.plan.overlaySpec,
-                                    ),
+                                  if ((widget.item.resolvedMessage != null &&
+                                          widget.item.resolvedMessage!
+                                              .isNotEmpty) ||
+                                      (widget.item.resolvedSecondaryMessage !=
+                                              null &&
+                                          widget.item.resolvedSecondaryMessage!
+                                              .isNotEmpty)) ...[
+                                    if (widget.item.resolvedMessage != null &&
+                                        widget.item.resolvedMessage!.isNotEmpty)
+                                      _buildOverlayPreview(
+                                        widget.item.resolvedMessage!,
+                                        widget.plan.overlaySpec,
+                                        widget.plan.overlaySpec.position,
+                                      ),
+                                    if (widget.item.resolvedSecondaryMessage !=
+                                            null &&
+                                        widget.item.resolvedSecondaryMessage!
+                                            .isNotEmpty)
+                                      _buildOverlayPreview(
+                                        widget.item.resolvedSecondaryMessage!,
+                                        widget.plan.overlaySpec,
+                                        widget.plan.overlaySpec.position
+                                            .oppositeVerticalPosition,
+                                      ),
                                   ],
                                   // Play / Pause Tap Overlay
                                   GestureDetector(
@@ -298,11 +315,17 @@ class _PartPreviewDialogState extends ConsumerState<PartPreviewDialog> {
     );
   }
 
-  Widget _buildOverlayPreview(String text, OverlaySpec spec) {
+  Widget _buildOverlayPreview(
+    String text,
+    OverlaySpec spec,
+    OverlayPosition position,
+  ) {
     Alignment alignment = Alignment.topCenter;
-    if (spec.position == OverlayPosition.bottomCenter) {
+    if (position == OverlayPosition.bottomCenter ||
+        position == OverlayPosition.bottomLeft ||
+        position == OverlayPosition.bottomRight) {
       alignment = Alignment.bottomCenter;
-    } else if (spec.position == OverlayPosition.center) {
+    } else if (position == OverlayPosition.center) {
       alignment = Alignment.center;
     }
 

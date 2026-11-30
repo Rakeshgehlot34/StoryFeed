@@ -46,6 +46,21 @@ class ResultsScreen extends ConsumerWidget {
         title: const Text('Exported Clips'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.rocket_launch_outlined),
+            tooltip: 'AI Metadata & Schedule to YouTube',
+            onPressed: () {
+              final currentClips = clipsAsync.valueOrNull ?? const [];
+              if (currentClips.isEmpty) return;
+              context.push(
+                AppRoutes.youtubePublish,
+                extra: <String, Object?>{
+                  'clips': currentClips,
+                  'baseName': plan?.baseName,
+                },
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.share_outlined),
             tooltip: 'Share all clips',
             onPressed: () => _shareAll(clipsAsync.valueOrNull ?? []),
@@ -324,14 +339,54 @@ class ResultsScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: AppTokens.spaceSm),
                 ],
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: OutlinedButton.icon(
-                    label: const Text('Done • Create Another'),
-                    icon: const Icon(Icons.add_circle_outline_rounded),
-                    onPressed: () => _createAnother(context, ref),
-                  ),
+                Row(
+                  children: [
+                    if (clips.isNotEmpty) ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(
+                              Icons.rocket_launch_rounded,
+                              size: 18,
+                            ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('YouTube & AI'),
+                            ),
+                            onPressed: () {
+                              final plan =
+                                  ref.read(planReviewControllerProvider);
+                              context.push(
+                                AppRoutes.youtubePublish,
+                                extra: <String, Object?>{
+                                  'clips': clips,
+                                  'baseName': plan?.baseName,
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppTokens.spaceSm),
+                    ],
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Done • Create Another'),
+                          ),
+                          icon: const Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 18,
+                          ),
+                          onPressed: () => _createAnother(context, ref),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -76,8 +76,7 @@ class SplitConfig {
       canvasSpec.format == CanvasFormat.shorts916 ||
       canvasSpec.format == CanvasFormat.square11 ||
       backgroundSpec is! SolidColorBackgroundSpec ||
-      overlaySpec.autoLabel ||
-      overlaySpec.allPartsMessage != null ||
+      overlaySpec.hasAnyProjectOverlay ||
       trimRange != null;
 
   SplitConfig copyWith({

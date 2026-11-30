@@ -32,6 +32,43 @@ enum PartLabelOverride {
       };
 }
 
+/// How project part labels (`Part {n}/{total}`) combine with section messages
+/// (`To Be Continued...` / `The End`).
+enum OverlayCombineMode {
+  together,
+  replace;
+
+  String get label => switch (this) {
+        OverlayCombineMode.together => 'Show Both (Top + Bottom)',
+        OverlayCombineMode.replace => 'Replace Part Label',
+      };
+}
+
+/// Resolved overlay pill texts for a single clip part.
+class ResolvedOverlayText {
+  final String? primaryText;
+  final String? secondaryText;
+
+  const ResolvedOverlayText({this.primaryText, this.secondaryText});
+
+  static const ResolvedOverlayText empty = ResolvedOverlayText();
+
+  bool get isEmpty =>
+      (primaryText == null || primaryText!.isEmpty) &&
+      (secondaryText == null || secondaryText!.isEmpty);
+
+  String? get combinedDisplay {
+    final p = primaryText?.trim();
+    final s = secondaryText?.trim();
+    if (p != null && p.isNotEmpty && s != null && s.isNotEmpty) {
+      return '$p • $s';
+    }
+    if (p != null && p.isNotEmpty) return p;
+    if (s != null && s.isNotEmpty) return s;
+    return null;
+  }
+}
+
 /// Naming mode for single-part output exports.
 enum SinglePartFileNameMode {
   keepPartSuffix,
@@ -92,6 +129,15 @@ enum OverlayPosition {
           0.50,
         OverlayPosition.topRight || OverlayPosition.bottomRight => 0.90,
       };
+
+  /// Opposite vertical safe-zone used when rendering dual primary + secondary badges.
+  OverlayPosition get oppositeVerticalPosition => switch (this) {
+        OverlayPosition.bottomLeft ||
+        OverlayPosition.bottomCenter ||
+        OverlayPosition.bottomRight =>
+          OverlayPosition.topCenter,
+        _ => OverlayPosition.bottomCenter,
+      };
 }
 
 /// Specification for text overlay / part messages on exported clips.
@@ -105,6 +151,11 @@ class OverlaySpec {
   final int boxColorValue;
   final bool displayWholeClip;
   final double displayDurationSeconds;
+  final bool midPartsMessageEnabled;
+  final String midPartsMessage;
+  final bool lastPartMessageEnabled;
+  final String lastPartMessage;
+  final OverlayCombineMode combineMode;
 
   const OverlaySpec({
     PartLabelMode? partLabelMode,
@@ -117,6 +168,11 @@ class OverlaySpec {
     this.boxColorValue = 0x99000000, // ~60% black
     this.displayWholeClip = true,
     this.displayDurationSeconds = 3.0,
+    this.midPartsMessageEnabled = false,
+    this.midPartsMessage = 'To Be Continued...',
+    this.lastPartMessageEnabled = false,
+    this.lastPartMessage = 'The End',
+    this.combineMode = OverlayCombineMode.together,
   }) : partLabelMode = partLabelMode ??
             (autoLabel != null
                 ? (autoLabel ? PartLabelMode.auto : PartLabelMode.never)
@@ -125,14 +181,91 @@ class OverlaySpec {
   /// Backward compatibility getter for legacy boolean autoLabel check.
   bool get autoLabel => partLabelMode != PartLabelMode.never;
 
+  bool get hasAnyProjectOverlay =>
+      autoLabel ||
+      (allPartsMessage != null && allPartsMessage!.trim().isNotEmpty) ||
+      (midPartsMessageEnabled && midPartsMessage.trim().isNotEmpty) ||
+      (lastPartMessageEnabled && lastPartMessage.trim().isNotEmpty);
+
   Color get textColor => Color(textColorValue);
   Color get boxColor => Color(boxColorValue);
 
-  /// Resolves the final text for a specific clip part following the strict hierarchy:
-  /// 1. Specific part override (never suppressed)
-  /// 2. All parts message (never suppressed)
-  /// 3. Auto label template (subject to Auto/Always/Never and per-part override)
-  /// 4. null (no text overlay)
+  /// Resolves both primary and optional secondary badge text for [partIndex].
+  ResolvedOverlayText resolveStructured({
+    required int partIndex,
+    required int totalParts,
+    required String baseName,
+    String? specificPartOverride,
+    PartLabelOverride perPartOverride = PartLabelOverride.useProjectDefault,
+  }) {
+    if (perPartOverride == PartLabelOverride.hide) {
+      return ResolvedOverlayText.empty;
+    }
+
+    // 1. Specific part custom override (highest precedence)
+    if (specificPartOverride != null &&
+        specificPartOverride.trim().isNotEmpty) {
+      return ResolvedOverlayText(
+        primaryText: _substituteTokens(
+          specificPartOverride.trim(),
+          partIndex,
+          totalParts,
+          baseName,
+        ),
+      );
+    }
+
+    // 2. All parts custom message
+    if (allPartsMessage != null && allPartsMessage!.trim().isNotEmpty) {
+      return ResolvedOverlayText(
+        primaryText: _substituteTokens(
+          allPartsMessage!.trim(),
+          partIndex,
+          totalParts,
+          baseName,
+        ),
+      );
+    }
+
+    // 3. Project-level part label vs Part 1..second-last & Last Part messages
+    final shouldShowPartLabel = perPartOverride == PartLabelOverride.show ||
+        partLabelMode == PartLabelMode.always ||
+        (partLabelMode == PartLabelMode.auto && totalParts > 1);
+    final partLabelText = (shouldShowPartLabel && template.trim().isNotEmpty)
+        ? _substituteTokens(template.trim(), partIndex, totalParts, baseName)
+        : null;
+
+    final isLast = partIndex == totalParts;
+    final isMid = !isLast && totalParts >= 2;
+    String? sectionRaw;
+    if (isLast && lastPartMessageEnabled && lastPartMessage.trim().isNotEmpty) {
+      sectionRaw = lastPartMessage.trim();
+    } else if (isMid &&
+        midPartsMessageEnabled &&
+        midPartsMessage.trim().isNotEmpty) {
+      sectionRaw = midPartsMessage.trim();
+    }
+    final sectionText = sectionRaw != null
+        ? _substituteTokens(sectionRaw, partIndex, totalParts, baseName)
+        : null;
+
+    if (sectionText != null) {
+      if (partLabelText != null && combineMode == OverlayCombineMode.together) {
+        return ResolvedOverlayText(
+          primaryText: partLabelText,
+          secondaryText: sectionText,
+        );
+      }
+      return ResolvedOverlayText(primaryText: sectionText);
+    }
+
+    if (partLabelText != null) {
+      return ResolvedOverlayText(primaryText: partLabelText);
+    }
+    return ResolvedOverlayText.empty;
+  }
+
+  /// Resolves the final primary text for a specific clip part.
   String? resolveText({
     required int partIndex,
     required int totalParts,
@@ -140,71 +273,13 @@ class OverlaySpec {
     String? specificPartOverride,
     PartLabelOverride perPartOverride = PartLabelOverride.useProjectDefault,
   }) {
-    // 1. Specific part custom override (highest precedence)
-    if (specificPartOverride != null &&
-        specificPartOverride.trim().isNotEmpty) {
-      return _substituteTokens(
-        specificPartOverride.trim(),
-        partIndex,
-        totalParts,
-        baseName,
-      );
-    }
-
-    // 2. All parts custom message
-    if (allPartsMessage != null && allPartsMessage!.trim().isNotEmpty) {
-      return _substituteTokens(
-        allPartsMessage!.trim(),
-        partIndex,
-        totalParts,
-        baseName,
-      );
-    }
-
-    // 3. Per-part explicit override
-    if (perPartOverride == PartLabelOverride.hide) {
-      return null;
-    }
-    if (perPartOverride == PartLabelOverride.show) {
-      if (template.trim().isNotEmpty) {
-        return _substituteTokens(
-          template.trim(),
-          partIndex,
-          totalParts,
-          baseName,
-        );
-      }
-    }
-
-    // 4. Project-level PartLabelMode resolution
-    switch (partLabelMode) {
-      case PartLabelMode.never:
-        return null;
-      case PartLabelMode.auto:
-        // Auto hides the label when the entire plan has only 1 part
-        if (totalParts <= 1) {
-          return null;
-        }
-        if (template.trim().isNotEmpty) {
-          return _substituteTokens(
-            template.trim(),
-            partIndex,
-            totalParts,
-            baseName,
-          );
-        }
-      case PartLabelMode.always:
-        if (template.trim().isNotEmpty) {
-          return _substituteTokens(
-            template.trim(),
-            partIndex,
-            totalParts,
-            baseName,
-          );
-        }
-    }
-
-    return null;
+    return resolveStructured(
+      partIndex: partIndex,
+      totalParts: totalParts,
+      baseName: baseName,
+      specificPartOverride: specificPartOverride,
+      perPartOverride: perPartOverride,
+    ).primaryText;
   }
 
   static String _substituteTokens(
@@ -230,6 +305,11 @@ class OverlaySpec {
     int? boxColorValue,
     bool? displayWholeClip,
     double? displayDurationSeconds,
+    bool? midPartsMessageEnabled,
+    String? midPartsMessage,
+    bool? lastPartMessageEnabled,
+    String? lastPartMessage,
+    OverlayCombineMode? combineMode,
   }) {
     PartLabelMode resolvedMode = partLabelMode ?? this.partLabelMode;
     if (partLabelMode == null && autoLabel != null) {
@@ -247,6 +327,13 @@ class OverlaySpec {
       displayWholeClip: displayWholeClip ?? this.displayWholeClip,
       displayDurationSeconds:
           displayDurationSeconds ?? this.displayDurationSeconds,
+      midPartsMessageEnabled:
+          midPartsMessageEnabled ?? this.midPartsMessageEnabled,
+      midPartsMessage: midPartsMessage ?? this.midPartsMessage,
+      lastPartMessageEnabled:
+          lastPartMessageEnabled ?? this.lastPartMessageEnabled,
+      lastPartMessage: lastPartMessage ?? this.lastPartMessage,
+      combineMode: combineMode ?? this.combineMode,
     );
   }
 
@@ -263,7 +350,12 @@ class OverlaySpec {
           textColorValue == other.textColorValue &&
           boxColorValue == other.boxColorValue &&
           displayWholeClip == other.displayWholeClip &&
-          displayDurationSeconds == other.displayDurationSeconds;
+          displayDurationSeconds == other.displayDurationSeconds &&
+          midPartsMessageEnabled == other.midPartsMessageEnabled &&
+          midPartsMessage == other.midPartsMessage &&
+          lastPartMessageEnabled == other.lastPartMessageEnabled &&
+          lastPartMessage == other.lastPartMessage &&
+          combineMode == other.combineMode;
 
   @override
   int get hashCode => Object.hash(
@@ -276,5 +368,10 @@ class OverlaySpec {
         boxColorValue,
         displayWholeClip,
         displayDurationSeconds,
+        midPartsMessageEnabled,
+        midPartsMessage,
+        lastPartMessageEnabled,
+        lastPartMessage,
+        combineMode,
       );
 }

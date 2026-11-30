@@ -90,7 +90,7 @@ class PlanCalculator {
               singlePartFileNameMode == SinglePartFileNameMode.originalNameOnly)
           ? '$baseName.mp4'
           : Formatters.formatClipFileName(baseName, partIndex, totalParts);
-      final resolvedText = overlaySpec.resolveText(
+      final resolved = overlaySpec.resolveStructured(
         partIndex: partIndex,
         totalParts: totalParts,
         baseName: baseName,
@@ -102,7 +102,8 @@ class PlanCalculator {
           startSeconds: raw.start,
           endSeconds: raw.end,
           formattedName: fileName,
-          resolvedMessage: resolvedText,
+          resolvedMessage: resolved.primaryText,
+          resolvedSecondaryMessage: resolved.secondaryText,
           isMergedTrailing: raw.isMergedTrailing,
         ),
       );
@@ -301,15 +302,20 @@ class PlanCalculator {
 
     final updated = List<ClipPlanItem>.from(items);
     final target = updated[index];
+    final resolved = overlaySpec.resolveStructured(
+      partIndex: target.index,
+      totalParts: items.length,
+      baseName: baseName,
+      specificPartOverride: customMessage,
+      perPartOverride: target.partLabelOverride,
+    );
     updated[index] = target.copyWith(
       customMessage: customMessage,
-      resolvedMessage: overlaySpec.resolveText(
-        partIndex: target.index,
-        totalParts: items.length,
-        baseName: baseName,
-        specificPartOverride: customMessage,
-        perPartOverride: target.partLabelOverride,
-      ),
+      clearCustomMessage: customMessage == null || customMessage.trim().isEmpty,
+      resolvedMessage: resolved.primaryText,
+      clearResolvedMessage: resolved.primaryText == null,
+      resolvedSecondaryMessage: resolved.secondaryText,
+      clearResolvedSecondaryMessage: resolved.secondaryText == null,
     );
 
     return updated;
@@ -331,15 +337,19 @@ class PlanCalculator {
 
     final updated = List<ClipPlanItem>.from(items);
     final target = updated[index];
+    final resolved = overlaySpec.resolveStructured(
+      partIndex: target.index,
+      totalParts: items.length,
+      baseName: baseName,
+      specificPartOverride: target.customMessage,
+      perPartOverride: override,
+    );
     updated[index] = target.copyWith(
       partLabelOverride: override,
-      resolvedMessage: overlaySpec.resolveText(
-        partIndex: target.index,
-        totalParts: items.length,
-        baseName: baseName,
-        specificPartOverride: target.customMessage,
-        perPartOverride: override,
-      ),
+      resolvedMessage: resolved.primaryText,
+      clearResolvedMessage: resolved.primaryText == null,
+      resolvedSecondaryMessage: resolved.secondaryText,
+      clearResolvedSecondaryMessage: resolved.secondaryText == null,
     );
 
     return updated;
@@ -378,7 +388,7 @@ class PlanCalculator {
               singlePartFileNameMode == SinglePartFileNameMode.originalNameOnly)
           ? '$baseName.mp4'
           : Formatters.formatClipFileName(baseName, partIndex, total);
-      final text = overlaySpec.resolveText(
+      final resolved = overlaySpec.resolveStructured(
         partIndex: partIndex,
         totalParts: total,
         baseName: baseName,
@@ -393,7 +403,8 @@ class PlanCalculator {
           endSeconds: raw.endSeconds,
           formattedName: name,
           customMessage: raw.customMessage,
-          resolvedMessage: text,
+          resolvedMessage: resolved.primaryText,
+          resolvedSecondaryMessage: resolved.secondaryText,
           isMergedTrailing: raw.isMergedTrailing,
           partLabelOverride: raw.partLabelOverride,
         ),

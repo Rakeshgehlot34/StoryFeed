@@ -1710,12 +1710,121 @@
             <div style="grid-column: span 2;">Overlay Label: <b id="resSpecOverlay" style="color: #FCD34D;">None</b></div>
           </div>
 
+          <button type="button" class="m3-filled-button" id="btnOpenYoutubePublish" style="margin-bottom: 8px; background: linear-gradient(135deg, #FF0033, #B91C1C);">
+            🚀 AI Metadata &amp; Schedule to YouTube Studio
+          </button>
+
           <a href="#" class="m3-filled-button" id="downloadCurrentClipBtn" download style="text-decoration: none;">
             ⬇️ Download This Short (.mp4)
           </a>
 
           <button type="button" class="m3-outlined-button" id="btnRestartAll">
             🔄 Create Another Split
+          </button>
+        </div>
+
+        <!-- ==================================================================
+             STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
+             ================================================================== -->
+        <div class="screen-view" id="viewStep7">
+          <!-- YouTube Channel & Gemini Key Card -->
+          <div class="m3-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <div class="m3-card-title" style="margin: 0;">📺 YouTube Studio &amp; Gemini AI</div>
+              <span id="ytConnBadge" style="font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: rgba(239,68,68,0.18); color: #FCA5A5;">Not Connected</span>
+            </div>
+            <div id="ytChannelSummary" style="font-size: 11px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">
+              Connect via Google OAuth to upload &amp; schedule Shorts directly to your channel.
+            </div>
+            <div style="display: grid; gap: 6px; margin-bottom: 8px;">
+              <input type="text" id="ytClientIdInput" placeholder="Google OAuth Client ID (e.g. 12345.apps.googleusercontent.com)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+              <input type="password" id="ytClientSecretInput" placeholder="Google OAuth Client Secret (if Web client)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+              <input type="password" id="ytGeminiKeyInput" placeholder="Gemini API Key (optional — smart offline SEO fallback works without key)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+              <div id="ytRedirectUriHint" style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); word-break: break-all;">Redirect URI: http://localhost:8080/api/youtube/oauth_callback</div>
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button type="button" class="m3-filled-button" id="ytConnectBtn" style="flex: 1; padding: 8px 10px; font-size: 11.5px;">🔗 Connect YouTube</button>
+              <button type="button" class="m3-outlined-button" id="ytSaveKeysBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px;">💾 Save Keys</button>
+              <button type="button" class="m3-outlined-button" id="ytDisconnectBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px; display: none;">Disconnect</button>
+            </div>
+          </div>
+
+          <!-- AI Series Context & Scheduling Cadence -->
+          <div class="m3-card">
+            <div class="m3-card-title">✨ AI Reach SEO &amp; Schedule Cadence</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <input type="text" id="ytSeriesTitleInput" placeholder="Series / Movie Title" style="grid-column: span 2; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 12px;">
+              <input type="text" id="ytNicheInput" value="Entertainment" placeholder="Niche (e.g. Action, Tutorial)" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;">
+              <input type="text" id="ytLanguageInput" value="English" placeholder="Language" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;">
+            </div>
+
+            <div style="font-size: 10.5px; font-weight: 700; color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px;">Publish Mode:</div>
+            <div class="m3-segmented-row" id="ytScheduleModeSeg" style="margin-bottom: 8px;">
+              <div class="m3-segment-item selected" data-pmode="interval">Every N Hrs</div>
+              <div class="m3-segment-item" data-pmode="daily_slots">Daily Slots</div>
+              <div class="m3-segment-item" data-pmode="private">Upload Draft</div>
+            </div>
+
+            <div id="ytScheduleInputsWrap" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <div>
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Start Date &amp; Time (Local):</div>
+                <input type="datetime-local" id="ytStartDateTimeInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+              </div>
+              <div id="ytIntervalCol">
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Gap Between Parts (Hours):</div>
+                <input type="number" id="ytIntervalHoursInput" min="0.5" max="168" step="0.5" value="4" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+              </div>
+              <div id="ytDailySlotsCol" style="display: none;">
+                <div style="font-size: 9.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 2px;">Daily Times (HH:MM, ...):</div>
+                <input type="text" id="ytDailySlotsInput" value="12:00, 18:00, 21:00" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+              </div>
+            </div>
+
+            <div class="m3-switch-tile" style="padding: 4px 0; margin: 0; border: none;">
+              <div class="switch-info-col">
+                <div class="switch-title" style="font-size: 11px;">Auto-Create &amp; Link Series Playlist</div>
+                <div class="switch-desc" style="font-size: 9.5px;">Boosts binge watch-time across Parts 1..N</div>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="ytCreatePlaylistSwitch" checked>
+                <span class="m3-switch-track"></span>
+              </label>
+            </div>
+
+            <div class="m3-switch-tile" style="padding: 4px 0; margin: 0 0 8px 0; border: none;">
+              <div class="switch-info-col">
+                <div class="switch-title" style="font-size: 11px;">Made for Kids (COPPA)</div>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="ytMadeForKidsSwitch">
+                <span class="m3-switch-track"></span>
+              </label>
+            </div>
+
+            <div style="display: flex; gap: 6px;">
+              <button type="button" class="m3-filled-button" id="ytGenerateAllBtn" style="flex: 1; padding: 8px; font-size: 11.5px;">✨ Generate AI SEO (All)</button>
+              <button type="button" class="m3-outlined-button" id="ytRecalcScheduleBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px;">🕒 Apply Schedule</button>
+            </div>
+          </div>
+
+          <!-- Upload Progress Strip -->
+          <div class="m3-card" id="ytPublishProgressCard" style="display: none; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.4);">
+            <div id="ytPublishProgressTitle" style="font-size: 12px; font-weight: 700; color: #93C5FD;">Uploading Clip 1...</div>
+            <div style="height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); margin: 6px 0; overflow: hidden;">
+              <div id="ytPublishProgressBar" style="height: 100%; width: 0%; background: var(--md-sys-color-primary); transition: width 0.2s;"></div>
+            </div>
+            <div id="ytPublishProgressSub" style="font-size: 10px; color: var(--md-sys-color-on-surface-variant);">Preparing resumable chunk stream...</div>
+          </div>
+
+          <!-- Queue List -->
+          <div style="display: flex; justify-content: space-between; align-items: center; margin: 6px 2px;">
+            <span style="font-size: 11px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);" id="ytQueueHeaderCount">PUBLISH QUEUE (0)</span>
+            <button type="button" id="ytSelectPendingBtn" style="background: none; border: none; color: var(--md-sys-color-primary); font-size: 10.5px; font-weight: 700; cursor: pointer;">Select Remaining</button>
+          </div>
+          <div id="ytQueueListWrap" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;"></div>
+
+          <button type="button" class="m3-filled-button" id="ytStartPublishBtn" style="background: linear-gradient(135deg, #FF0033, #DC2626);">
+            🚀 Upload &amp; Schedule Selected One-by-One
           </button>
         </div>
 
@@ -1858,6 +1967,70 @@
           <div class="m3-dialog-actions">
             <button type="button" class="m3-outlined-button" id="m3DialogCancelBtn" style="width: auto;">Dismiss</button>
             <button type="button" class="m3-filled-button" id="m3DialogConfirmBtn" style="width: auto;">OK</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- YouTube Clip Metadata Editor Modal -->
+      <div class="m3-dialog-overlay" id="ytEditItemModal">
+        <div class="m3-dialog-card" style="max-width: 390px; padding: 18px;">
+          <div class="m3-dialog-title" style="margin-bottom: 8px;">
+            <span>✏️</span>
+            <span id="ytEditModalTitle">Edit Part Metadata</span>
+          </div>
+          <div style="display: grid; gap: 8px; margin-bottom: 12px;">
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Title (max 100 chars):</div>
+              <input type="text" id="ytEditTitleInput" maxlength="100" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 12px;">
+            </div>
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Description:</div>
+              <textarea id="ytEditDescInput" rows="4" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; resize: vertical;"></textarea>
+            </div>
+            <div>
+              <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Tags (comma-separated, max 500 chars total):</div>
+              <input type="text" id="ytEditTagsInput" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 9px; border-radius: 8px; font-size: 11.5px;">
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Category ID:</div>
+                <select id="ytEditCategorySelect" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-size: 11px;">
+                  <option value="24">24 - Entertainment</option>
+                  <option value="1">1 - Film &amp; Animation</option>
+                  <option value="22">22 - People &amp; Blogs</option>
+                  <option value="27">27 - Education</option>
+                  <option value="20">20 - Gaming</option>
+                  <option value="28">28 - Science &amp; Tech</option>
+                  <option value="23">23 - Comedy</option>
+                  <option value="10">10 - Music</option>
+                  <option value="17">17 - Sports</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: var(--md-sys-color-on-surface-variant);">Publish Time (UTC ISO):</div>
+                <input type="text" id="ytEditPublishAtInput" placeholder="2026-12-01T14:00:00Z" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 10.5px;">
+              </div>
+            </div>
+          </div>
+          <div class="m3-dialog-actions">
+            <button type="button" class="m3-outlined-button" id="ytEditCancelBtn" style="width: auto;">Cancel</button>
+            <button type="button" class="m3-filled-button" id="ytEditSaveBtn" style="width: auto;">Save Clip</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- YouTube Publish Failure Recovery Modal -->
+      <div class="m3-dialog-overlay" id="ytRecoveryModal">
+        <div class="m3-dialog-card" style="max-width: 370px; padding: 18px;">
+          <div class="m3-dialog-title" style="color: #FCA5A5;">
+            <span>⚠️</span>
+            <span id="ytRecoveryTitle">Upload Issue at Part 1</span>
+          </div>
+          <div class="m3-dialog-msg" id="ytRecoveryMsg" style="font-size: 11.5px; margin-bottom: 12px;">Upload failed.</div>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button type="button" class="m3-filled-button" id="ytRecoveryRetryBtn">🔄 Retry &amp; Continue From Here</button>
+            <button type="button" class="m3-outlined-button" id="ytRecoverySkipBtn">⏭️ Skip This Clip &amp; Continue Next</button>
+            <button type="button" class="m3-outlined-button" id="ytRecoveryPauseBtn">⏸️ Pause Queue &amp; Review</button>
           </div>
         </div>
       </div>
@@ -2164,13 +2337,17 @@
       } else if (step === 6) {
         backBtn.style.display = 'none';
         title.textContent = 'Exported Clips';
+      } else if (step === 7) {
+        backBtn.style.display = 'flex';
+        title.textContent = 'YouTube & AI Publish';
       }
 
       log(`Navigated to: ${title.textContent}`, 'info');
     }
 
     document.getElementById('appBarBackBtn').addEventListener('click', () => {
-      if (currentStep > 1 && currentStep <= 4) goToStep(currentStep - 1);
+      if (currentStep === 7) goToStep(6);
+      else if (currentStep > 1 && currentStep <= 4) goToStep(currentStep - 1);
     });
 
     // Step 1 -> Step 2
@@ -3858,6 +4035,536 @@
     });
     document.getElementById('m3DialogCancelBtn').addEventListener('click', () => {
       document.getElementById('m3DialogOverlay').style.display = 'none';
+    });
+
+    // =========================================================================
+    // STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
+    // =========================================================================
+    const YT_QUEUE_STORAGE_KEY = 'storyfeed_yt_queue_v1';
+    let ytPublishItems = [];
+    let ytPublishMode = 'interval'; // 'interval' | 'daily_slots' | 'private'
+    let ytSeriesPlaylistId = '';
+    let ytSeriesPlaylistUrl = '';
+    let ytEditingItemIdx = null;
+    let ytFailedItemIdx = null;
+
+    function saveYouTubeQueueCheckpoint() {
+      try {
+        localStorage.setItem(YT_QUEUE_STORAGE_KEY, JSON.stringify({
+          folderName: getEffectiveBaseName() || 'ShortsSeries',
+          seriesTitle: document.getElementById('ytSeriesTitleInput').value,
+          niche: document.getElementById('ytNicheInput').value,
+          language: document.getElementById('ytLanguageInput').value,
+          publishMode: ytPublishMode,
+          playlistId: ytSeriesPlaylistId,
+          playlistUrl: ytSeriesPlaylistUrl,
+          items: ytPublishItems,
+          updatedAt: Date.now(),
+        }));
+      } catch (_) {}
+    }
+
+    async function refreshYouTubeStatus() {
+      try {
+        const res = await fetch('/api/youtube/status').then(r => r.json());
+        const badge = document.getElementById('ytConnBadge');
+        const summary = document.getElementById('ytChannelSummary');
+        const discBtn = document.getElementById('ytDisconnectBtn');
+        const redirHint = document.getElementById('ytRedirectUriHint');
+        if (redirHint && res.redirect_uri) {
+          redirHint.textContent = `OAuth Redirect URI: ${res.redirect_uri}`;
+        }
+        if (res.connected) {
+          badge.textContent = 'Connected';
+          badge.style.background = 'rgba(74, 222, 128, 0.18)';
+          badge.style.color = '#4ADE80';
+          summary.textContent = `Channel: ${res.channel_title || 'Connected YouTube Channel'}`;
+          discBtn.style.display = 'inline-flex';
+        } else {
+          badge.textContent = 'Not Connected';
+          badge.style.background = 'rgba(239, 68, 68, 0.18)';
+          badge.style.color = '#FCA5A5';
+          summary.textContent = res.has_client_id
+            ? 'Client ID saved. Click Connect YouTube to authorize uploads & scheduling.'
+            : 'Enter Google OAuth Client ID + optional Gemini API Key to enable publishing.';
+          discBtn.style.display = 'none';
+        }
+      } catch (_) {}
+    }
+
+    window.addEventListener('message', (ev) => {
+      if (ev && ev.data && ev.data.type === 'youtube_oauth_done') {
+        log('YouTube Studio OAuth authorization completed!', 'success');
+        refreshYouTubeStatus();
+      }
+    });
+
+    function defaultLocalStartDateTime() {
+      const d = new Date(Date.now() + 3600 * 1000);
+      d.setMinutes(0, 0, 0);
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function openYouTubePublisherFromResults() {
+      const startInput = document.getElementById('ytStartDateTimeInput');
+      if (!startInput.value) startInput.value = defaultLocalStartDateTime();
+      const base = (getEffectiveBaseName() || 'ShortsSeries').replace(/[_-]+/g, ' ').trim();
+      const seriesEl = document.getElementById('ytSeriesTitleInput');
+      if (!seriesEl.value) seriesEl.value = base;
+
+      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+      let savedQueue = null;
+      try {
+        const raw = localStorage.getItem(YT_QUEUE_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.folderName === folderName && Array.isArray(parsed.items)) {
+            savedQueue = parsed;
+          }
+        }
+      } catch (_) {}
+
+      const prevByClipName = {};
+      if (savedQueue) {
+        ytSeriesPlaylistId = savedQueue.playlistId || '';
+        ytSeriesPlaylistUrl = savedQueue.playlistUrl || '';
+        savedQueue.items.forEach(it => { prevByClipName[it.clipName] = it; });
+      } else {
+        ytSeriesPlaylistId = '';
+        ytSeriesPlaylistUrl = '';
+      }
+
+      const totalParts = exportedClips.length;
+      ytPublishItems = exportedClips.map((clip, i) => {
+        const prev = prevByClipName[clip.name];
+        if (prev) return prev;
+        return {
+          idx: i,
+          partIndex: clip.index || (i + 1),
+          totalParts,
+          clipName: clip.name,
+          duration: clip.duration || 0,
+          overlayText: clip.overlay_text || '',
+          selected: true,
+          status: 'pending', // 'pending' | 'ai_ready' | 'uploading' | 'published' | 'failed'
+          title: `${base} | Part ${clip.index || (i + 1)}/${totalParts} #Shorts`,
+          description: `Part ${clip.index || (i + 1)} of ${totalParts} — ${base}.\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts`,
+          tags: ['shorts', 'youtubeshorts', base.toLowerCase()],
+          categoryId: '24',
+          publishAt: '',
+          videoId: '',
+          studioUrl: '',
+          errorMsg: '',
+          aiSource: 'template',
+        };
+      });
+
+      refreshYouTubeStatus();
+      recalcYouTubeScheduleSlots().then(() => {
+        renderYouTubeQueueList();
+        goToStep(7);
+      });
+    }
+
+    async function recalcYouTubeScheduleSlots() {
+      const selectedIndices = ytPublishItems
+        .map((it, idx) => (it.status !== 'published' ? idx : -1))
+        .filter(idx => idx >= 0);
+      if (ytPublishMode === 'private' || selectedIndices.length === 0) {
+        ytPublishItems.forEach(it => {
+          if (it.status !== 'published' && ytPublishMode === 'private') it.publishAt = '';
+        });
+        renderYouTubeQueueList();
+        saveYouTubeQueueCheckpoint();
+        return;
+      }
+
+      const startLocalVal = document.getElementById('ytStartDateTimeInput').value || defaultLocalStartDateTime();
+      const intervalHrs = parseFloat(document.getElementById('ytIntervalHoursInput').value || '4');
+      const dailySlots = (document.getElementById('ytDailySlotsInput').value || '12:00, 18:00')
+        .split(',').map(s => s.trim()).filter(Boolean);
+      const tzOffsetMinutes = -new Date().getTimezoneOffset();
+
+      try {
+        const res = await fetch('/api/youtube/schedule_slots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            count: selectedIndices.length,
+            mode: ytPublishMode,
+            start_iso: startLocalVal,
+            interval_hours: intervalHrs,
+            daily_slots: dailySlots,
+            tz_offset_minutes: tzOffsetMinutes,
+          }),
+        }).then(r => r.json());
+        const slots = res.timestamps || [];
+        selectedIndices.forEach((itemIdx, pos) => {
+          if (slots[pos]) ytPublishItems[itemIdx].publishAt = slots[pos];
+        });
+        renderYouTubeQueueList();
+        saveYouTubeQueueCheckpoint();
+      } catch (err) {
+        log(`Schedule calculation warning: ${err.message}`, 'warn');
+      }
+    }
+
+    function formatUtcToLocalLabel(isoUtc) {
+      if (!isoUtc) return 'Draft (Private)';
+      try {
+        const d = new Date(isoUtc);
+        if (isNaN(d.getTime())) return isoUtc;
+        return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch (_) {
+        return isoUtc;
+      }
+    }
+
+    function renderYouTubeQueueList() {
+      const wrap = document.getElementById('ytQueueListWrap');
+      wrap.innerHTML = '';
+      const header = document.getElementById('ytQueueHeaderCount');
+      const readyPub = ytPublishItems.filter(it => it.status === 'published').length;
+      header.textContent = `PUBLISH QUEUE (${ytPublishItems.length} clips • ${readyPub} uploaded)`;
+
+      ytPublishItems.forEach((it, idx) => {
+        const card = document.createElement('div');
+        card.className = 'part-tile' + (it.selected ? ' selected' : '');
+        if (it.status === 'failed') {
+          card.style.borderColor = '#EF4444';
+          card.style.background = 'rgba(239, 68, 68, 0.08)';
+        } else if (it.status === 'published') {
+          card.style.borderColor = '#4ADE80';
+        }
+
+        const pillColors = {
+          pending: { bg: 'rgba(148,163,184,0.18)', fg: '#CBD5E1', label: 'PENDING' },
+          ai_ready: { bg: 'rgba(139,92,246,0.22)', fg: '#C4B5FD', label: it.aiSource === 'gemini' ? 'GEMINI AI' : 'SEO READY' },
+          uploading: { bg: 'rgba(59,130,246,0.22)', fg: '#93C5FD', label: 'UPLOADING' },
+          published: { bg: 'rgba(74,222,128,0.20)', fg: '#4ADE80', label: it.publishAt ? 'SCHEDULED' : 'UPLOADED' },
+          failed: { bg: 'rgba(239,68,68,0.22)', fg: '#FCA5A5', label: 'FAILED' },
+        };
+        const pc = pillColors[it.status] || pillColors.pending;
+
+        const top = document.createElement('div');
+        top.className = 'part-top-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'part-checkbox';
+        cb.checked = Boolean(it.selected);
+        cb.addEventListener('change', () => {
+          it.selected = cb.checked;
+          card.classList.toggle('selected', it.selected);
+          saveYouTubeQueueCheckpoint();
+        });
+
+        const info = document.createElement('div');
+        info.className = 'part-info-col';
+        const tLine = document.createElement('div');
+        tLine.style.fontSize = '11.5px';
+        tLine.style.fontWeight = '700';
+        tLine.style.color = '#fff';
+        tLine.textContent = `Part ${it.partIndex}: ${it.title}`;
+        const subLine = document.createElement('div');
+        subLine.style.fontSize = '10px';
+        subLine.style.color = 'var(--md-sys-color-on-surface-variant)';
+        subLine.textContent = `📅 ${formatUtcToLocalLabel(it.publishAt)} • 🏷️ ${(it.tags || []).length} tags`;
+        info.appendChild(tLine);
+        info.appendChild(subLine);
+
+        const badge = document.createElement('span');
+        badge.style.fontSize = '9.5px';
+        badge.style.fontWeight = '700';
+        badge.style.padding = '3px 7px';
+        badge.style.borderRadius = '8px';
+        badge.style.background = pc.bg;
+        badge.style.color = pc.fg;
+        badge.textContent = pc.label;
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'part-msg-btn';
+        editBtn.textContent = '✏️ Edit';
+        editBtn.addEventListener('click', () => openYtEditModal(idx));
+
+        top.appendChild(cb);
+        top.appendChild(info);
+        top.appendChild(badge);
+        top.appendChild(editBtn);
+        card.appendChild(top);
+
+        if (it.errorMsg) {
+          const errEl = document.createElement('div');
+          errEl.style.fontSize = '10px';
+          errEl.style.color = '#FCA5A5';
+          errEl.style.marginTop = '4px';
+          errEl.textContent = `Issue: ${it.errorMsg}`;
+          card.appendChild(errEl);
+        }
+        wrap.appendChild(card);
+      });
+    }
+
+    function openYtEditModal(idx) {
+      ytEditingItemIdx = idx;
+      const it = ytPublishItems[idx];
+      document.getElementById('ytEditModalTitle').textContent = `Edit Part ${it.partIndex} Metadata`;
+      document.getElementById('ytEditTitleInput').value = it.title || '';
+      document.getElementById('ytEditDescInput').value = it.description || '';
+      document.getElementById('ytEditTagsInput').value = (it.tags || []).join(', ');
+      document.getElementById('ytEditCategorySelect').value = it.categoryId || '24';
+      document.getElementById('ytEditPublishAtInput').value = it.publishAt || '';
+      document.getElementById('ytEditItemModal').style.display = 'flex';
+    }
+
+    document.getElementById('ytEditCancelBtn').addEventListener('click', () => {
+      document.getElementById('ytEditItemModal').style.display = 'none';
+    });
+    document.getElementById('ytEditSaveBtn').addEventListener('click', () => {
+      if (ytEditingItemIdx === null) return;
+      const it = ytPublishItems[ytEditingItemIdx];
+      it.title = document.getElementById('ytEditTitleInput').value.trim().slice(0, 100);
+      it.description = document.getElementById('ytEditDescInput').value.trim();
+      it.tags = document.getElementById('ytEditTagsInput').value.split(',').map(s => s.trim()).filter(Boolean);
+      it.categoryId = document.getElementById('ytEditCategorySelect').value || '24';
+      it.publishAt = document.getElementById('ytEditPublishAtInput').value.trim();
+      document.getElementById('ytEditItemModal').style.display = 'none';
+      renderYouTubeQueueList();
+      saveYouTubeQueueCheckpoint();
+    });
+
+    async function runGenerateAllAiMetadata() {
+      const btn = document.getElementById('ytGenerateAllBtn');
+      const geminiKey = document.getElementById('ytGeminiKeyInput').value.trim();
+      const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || 'ShortsSeries';
+      const niche = document.getElementById('ytNicheInput').value.trim() || 'Entertainment';
+      const language = document.getElementById('ytLanguageInput').value.trim() || 'English';
+      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+
+      btn.disabled = true;
+      btn.textContent = '✨ Analyzing Clips...';
+      let prevTitle = '';
+
+      try {
+        for (let i = 0; i < ytPublishItems.length; i++) {
+          const it = ytPublishItems[i];
+          if (!it.selected || it.status === 'published') continue;
+          btn.textContent = `✨ AI ${i + 1}/${ytPublishItems.length}...`;
+          const res = await fetch('/api/ai/generate_metadata', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              gemini_api_key: geminiKey,
+              series_title: seriesTitle,
+              folder_name: folderName,
+              clip_name: it.clipName,
+              part_index: it.partIndex,
+              total_parts: it.totalParts,
+              niche,
+              language,
+              duration: it.duration,
+              overlay_text: it.overlayText,
+              playlist_url: ytSeriesPlaylistUrl,
+              previous_title: prevTitle,
+            }),
+          }).then(r => r.json());
+          if (res.success) {
+            it.title = res.title;
+            it.description = res.description;
+            it.tags = res.tags || [];
+            it.categoryId = res.categoryId || '24';
+            it.aiSource = res.source || 'gemini';
+            it.status = 'ai_ready';
+            prevTitle = it.title;
+            renderYouTubeQueueList();
+          }
+        }
+        saveYouTubeQueueCheckpoint();
+        log(`Generated Shorts SEO metadata for selected clips!`, 'success');
+      } catch (err) {
+        log(`AI generation error: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ Generate AI SEO (All)';
+      }
+    }
+
+    async function runYouTubePublishQueue(startFromPos = 0) {
+      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+      const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || folderName;
+      const madeForKids = document.getElementById('ytMadeForKidsSwitch').checked;
+      const createPl = document.getElementById('ytCreatePlaylistSwitch').checked;
+      const language = document.getElementById('ytLanguageInput').value.trim();
+
+      const progCard = document.getElementById('ytPublishProgressCard');
+      const progTitle = document.getElementById('ytPublishProgressTitle');
+      const progBar = document.getElementById('ytPublishProgressBar');
+      const progSub = document.getElementById('ytPublishProgressSub');
+      progCard.style.display = 'block';
+
+      if (createPl && !ytSeriesPlaylistId) {
+        try {
+          progTitle.textContent = 'Creating Series Playlist...';
+          const plRes = await fetch('/api/youtube/create_playlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: `${seriesTitle} — Full Series`,
+              description: `All Shorts episodes for ${seriesTitle}. Watch from Part 1! #Shorts`,
+              privacy_status: 'public',
+            }),
+          }).then(r => r.json());
+          if (plRes.playlist_id) {
+            ytSeriesPlaylistId = plRes.playlist_id;
+            ytSeriesPlaylistUrl = plRes.playlist_url || '';
+            saveYouTubeQueueCheckpoint();
+            log(`Created playlist: ${ytSeriesPlaylistUrl}`, 'success');
+          }
+        } catch (err) {
+          log(`Playlist notice: ${err.message}`, 'warn');
+        }
+      }
+
+      for (let i = startFromPos; i < ytPublishItems.length; i++) {
+        const it = ytPublishItems[i];
+        if (!it.selected || it.status === 'published') continue;
+
+        it.status = 'uploading';
+        it.errorMsg = '';
+        renderYouTubeQueueList();
+        progTitle.textContent = `Uploading Part ${it.partIndex}/${it.totalParts}: ${it.clipName}`;
+        progBar.style.width = '5%';
+        progSub.textContent = it.publishAt ? `Scheduled for ${formatUtcToLocalLabel(it.publishAt)}` : 'Private draft';
+
+        try {
+          const startRes = await fetch('/api/youtube/publish_single_start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clip_name: it.clipName,
+              folder_name: folderName,
+              series_title: seriesTitle,
+              part_index: it.partIndex,
+              total_parts: it.totalParts,
+              title: it.title,
+              description: it.description,
+              tags: it.tags,
+              categoryId: it.categoryId,
+              default_language: language,
+              publish_mode: ytPublishMode === 'private' ? 'private' : 'scheduled',
+              publish_at: ytPublishMode === 'private' ? '' : it.publishAt,
+              made_for_kids: madeForKids,
+              playlist_id: ytSeriesPlaylistId,
+              playlist_url: ytSeriesPlaylistUrl,
+            }),
+          }).then(r => r.json());
+
+          if (!startRes.job_id) throw new Error(startRes.error || 'Could not start upload job');
+
+          let doneJob = null;
+          while (true) {
+            await new Promise(r => setTimeout(r, 400));
+            const st = await fetch(`/api/job/${startRes.job_id}`).then(r => r.json());
+            progBar.style.width = `${st.progress || 0}%`;
+            if (st.status === 'done') { doneJob = st.result; break; }
+            if (st.status === 'error') throw new Error(st.error || 'Upload error');
+          }
+
+          it.status = 'published';
+          it.selected = false;
+          it.videoId = doneJob.video_id || '';
+          it.studioUrl = doneJob.studio_url || '';
+          it.errorMsg = '';
+          renderYouTubeQueueList();
+          saveYouTubeQueueCheckpoint();
+          log(`Part ${it.partIndex} scheduled in YouTube Studio (${it.videoId}) @ ${it.publishAt || 'private'}`, 'success');
+        } catch (err) {
+          it.status = 'failed';
+          it.errorMsg = err.message;
+          ytFailedItemIdx = i;
+          renderYouTubeQueueList();
+          saveYouTubeQueueCheckpoint();
+          log(`Part ${it.partIndex} upload failed: ${err.message}`, 'error');
+          document.getElementById('ytRecoveryTitle').textContent = `Upload Issue at Part ${it.partIndex}`;
+          document.getElementById('ytRecoveryMsg').textContent = err.message;
+          document.getElementById('ytRecoveryModal').style.display = 'flex';
+          return;
+        }
+      }
+
+      progTitle.textContent = '🎉 YouTube Studio Queue Complete!';
+      progBar.style.width = '100%';
+      progSub.textContent = 'All selected Shorts uploaded & scheduled sequentially.';
+      log('All selected Shorts uploaded & scheduled to YouTube Studio!', 'success');
+    }
+
+    document.getElementById('btnOpenYoutubePublish').addEventListener('click', openYouTubePublisherFromResults);
+    document.getElementById('ytSaveKeysBtn').addEventListener('click', async () => {
+      await fetch('/api/youtube/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: document.getElementById('ytClientIdInput').value.trim(),
+          client_secret: document.getElementById('ytClientSecretInput').value.trim(),
+          gemini_api_key: document.getElementById('ytGeminiKeyInput').value.trim(),
+        }),
+      });
+      await refreshYouTubeStatus();
+      log('Saved API credentials locally.', 'success');
+    });
+    document.getElementById('ytConnectBtn').addEventListener('click', async () => {
+      const res = await fetch('/api/youtube/auth_start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: document.getElementById('ytClientIdInput').value.trim(),
+          client_secret: document.getElementById('ytClientSecretInput').value.trim(),
+        }),
+      }).then(r => r.json());
+      if (res.auth_url) {
+        window.open(res.auth_url, 'yt_oauth_popup', 'width=540,height=680');
+      } else {
+        showDialog('OAuth Setup Required', res.error || 'Enter Google OAuth Client ID first.', '⚠️');
+      }
+    });
+    document.getElementById('ytDisconnectBtn').addEventListener('click', async () => {
+      await fetch('/api/youtube/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await refreshYouTubeStatus();
+    });
+    document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(seg => {
+      seg.addEventListener('click', () => {
+        document.querySelectorAll('#ytScheduleModeSeg .m3-segment-item').forEach(s => s.classList.remove('selected'));
+        seg.classList.add('selected');
+        ytPublishMode = seg.getAttribute('data-pmode');
+        document.getElementById('ytScheduleInputsWrap').style.display = (ytPublishMode === 'private') ? 'none' : 'grid';
+        document.getElementById('ytIntervalCol').style.display = (ytPublishMode === 'interval') ? 'block' : 'none';
+        document.getElementById('ytDailySlotsCol').style.display = (ytPublishMode === 'daily_slots') ? 'block' : 'none';
+        recalcYouTubeScheduleSlots();
+      });
+    });
+    document.getElementById('ytRecalcScheduleBtn').addEventListener('click', recalcYouTubeScheduleSlots);
+    document.getElementById('ytGenerateAllBtn').addEventListener('click', runGenerateAllAiMetadata);
+    document.getElementById('ytStartPublishBtn').addEventListener('click', () => runYouTubePublishQueue(0));
+    document.getElementById('ytSelectPendingBtn').addEventListener('click', () => {
+      ytPublishItems.forEach(it => { it.selected = (it.status !== 'published'); });
+      renderYouTubeQueueList();
+    });
+    document.getElementById('ytRecoveryRetryBtn').addEventListener('click', () => {
+      document.getElementById('ytRecoveryModal').style.display = 'none';
+      if (ytFailedItemIdx !== null) runYouTubePublishQueue(ytFailedItemIdx);
+    });
+    document.getElementById('ytRecoverySkipBtn').addEventListener('click', () => {
+      document.getElementById('ytRecoveryModal').style.display = 'none';
+      if (ytFailedItemIdx !== null) {
+        ytPublishItems[ytFailedItemIdx].selected = false;
+        ytPublishItems[ytFailedItemIdx].status = 'pending';
+        renderYouTubeQueueList();
+        runYouTubePublishQueue(ytFailedItemIdx + 1);
+      }
+    });
+    document.getElementById('ytRecoveryPauseBtn').addEventListener('click', () => {
+      document.getElementById('ytRecoveryModal').style.display = 'none';
     });
   </script>
 </body>

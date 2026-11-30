@@ -14,6 +14,7 @@ class ClipPlanItem {
   final String formattedName;
   final String? customMessage;
   final String? resolvedMessage;
+  final String? resolvedSecondaryMessage;
   final bool isMergedTrailing;
   final PartLabelOverride partLabelOverride;
 
@@ -24,6 +25,7 @@ class ClipPlanItem {
     required this.formattedName,
     this.customMessage,
     this.resolvedMessage,
+    this.resolvedSecondaryMessage,
     this.isMergedTrailing = false,
     this.partLabelOverride = PartLabelOverride.useProjectDefault,
   }) : assert(endSeconds > startSeconds, 'endSeconds must exceed startSeconds');
@@ -34,6 +36,18 @@ class ClipPlanItem {
   String get formattedEnd => Formatters.formatPrecise(endSeconds);
   String get formattedDuration => '${durationSeconds.toStringAsFixed(1)}s';
   String get formattedTimeRange => '$formattedStart - $formattedEnd';
+
+  /// Combined display string joining primary and optional secondary badge text.
+  String? get combinedOverlayPreview {
+    final p = resolvedMessage?.trim();
+    final s = resolvedSecondaryMessage?.trim();
+    if (p != null && p.isNotEmpty && s != null && s.isNotEmpty) {
+      return '$p • $s';
+    }
+    if (p != null && p.isNotEmpty) return p;
+    if (s != null && s.isNotEmpty) return s;
+    return null;
+  }
 
   ClipSegment toClipSegment() {
     return ClipSegment(
@@ -51,7 +65,11 @@ class ClipPlanItem {
     double? endSeconds,
     String? formattedName,
     String? customMessage,
+    bool clearCustomMessage = false,
     String? resolvedMessage,
+    bool clearResolvedMessage = false,
+    String? resolvedSecondaryMessage,
+    bool clearResolvedSecondaryMessage = false,
     bool? isMergedTrailing,
     PartLabelOverride? partLabelOverride,
   }) {
@@ -60,8 +78,14 @@ class ClipPlanItem {
       startSeconds: startSeconds ?? this.startSeconds,
       endSeconds: endSeconds ?? this.endSeconds,
       formattedName: formattedName ?? this.formattedName,
-      customMessage: customMessage ?? this.customMessage,
-      resolvedMessage: resolvedMessage ?? this.resolvedMessage,
+      customMessage:
+          clearCustomMessage ? null : (customMessage ?? this.customMessage),
+      resolvedMessage: clearResolvedMessage
+          ? null
+          : (resolvedMessage ?? this.resolvedMessage),
+      resolvedSecondaryMessage: clearResolvedSecondaryMessage
+          ? null
+          : (resolvedSecondaryMessage ?? this.resolvedSecondaryMessage),
       isMergedTrailing: isMergedTrailing ?? this.isMergedTrailing,
       partLabelOverride: partLabelOverride ?? this.partLabelOverride,
     );
@@ -78,6 +102,7 @@ class ClipPlanItem {
           formattedName == other.formattedName &&
           customMessage == other.customMessage &&
           resolvedMessage == other.resolvedMessage &&
+          resolvedSecondaryMessage == other.resolvedSecondaryMessage &&
           isMergedTrailing == other.isMergedTrailing &&
           partLabelOverride == other.partLabelOverride;
 
@@ -89,6 +114,7 @@ class ClipPlanItem {
         formattedName,
         customMessage,
         resolvedMessage,
+        resolvedSecondaryMessage,
         isMergedTrailing,
         partLabelOverride,
       );

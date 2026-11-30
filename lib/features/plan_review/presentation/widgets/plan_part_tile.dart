@@ -50,17 +50,22 @@ class PlanPartTile extends StatelessWidget {
         (item.durationSeconds + nextItem!.durationSeconds) <=
             AppConstants.maxClipDurationSeconds;
 
+    final isFailed = status == ClipProcessingStatus.failed;
     return Card(
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 10),
-      color: colorScheme.surface,
+      color: isFailed
+          ? colorScheme.errorContainer.withValues(alpha: 0.16)
+          : colorScheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isSelected
-              ? colorScheme.primary.withValues(alpha: 0.6)
-              : colorScheme.outlineVariant.withValues(alpha: 0.4),
-          width: isSelected ? 1.5 : 1.0,
+          color: isFailed
+              ? colorScheme.error
+              : isSelected
+                  ? colorScheme.primary.withValues(alpha: 0.6)
+                  : colorScheme.outlineVariant.withValues(alpha: 0.4),
+          width: (isFailed || isSelected) ? 1.5 : 1.0,
         ),
       ),
       child: Padding(
@@ -367,8 +372,8 @@ class PlanPartTile extends StatelessWidget {
   }
 
   Widget _buildMessagePreview(ThemeData theme, ColorScheme colorScheme) {
-    final hasMessage =
-        item.resolvedMessage != null && item.resolvedMessage!.isNotEmpty;
+    final combined = item.combinedOverlayPreview;
+    final hasMessage = combined != null && combined.isNotEmpty;
     return InkWell(
       onTap: onEditMessage,
       borderRadius: BorderRadius.circular(6),
@@ -391,7 +396,7 @@ class PlanPartTile extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                hasMessage ? item.resolvedMessage! : 'No label (tap to add)',
+                hasMessage ? combined : 'No label (tap to add)',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontStyle: hasMessage ? FontStyle.normal : FontStyle.italic,
                   color: hasMessage

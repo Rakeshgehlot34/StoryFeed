@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shorts_splitter/features/processing/domain/models/processing_progress.dart';
 import 'package:shorts_splitter/features/processing/presentation/controllers/processing_controller.dart';
 import 'package:shorts_splitter/features/processing/presentation/screens/processing_screen.dart';
+import 'package:shorts_splitter/features/processing/presentation/widgets/export_recovery_dialog.dart';
 
 class _FakeProcessingController extends ProcessingController {
   final ProcessingProgress initialProgress;
@@ -102,6 +103,70 @@ void main() {
 
       // Should display remaining time (~01:16)
       expect(find.text('~01:16'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ExportRecoveryDialog displays failed part actions and triggers Retry, Skip, and Review callbacks',
+    (tester) async {
+      var retried = false;
+      var skipped = false;
+      var reviewed = false;
+
+      Future<void> openDialog(
+        WidgetTester tester,
+        VoidCallback trigger,
+      ) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      showDialog<void>(
+                        context: ctx,
+                        builder: (_) => ExportRecoveryDialog(
+                          failedPartIndex: 23,
+                          savedCount: 22,
+                          errorMessage: 'NetworkError on clip 23',
+                          onRetryFromPart: () async => retried = true,
+                          onSkipAndContinue: () async => skipped = true,
+                          onBackToPlanReview: () => reviewed = true,
+                        ),
+                      );
+                    },
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        trigger();
+      }
+
+      await openDialog(tester, () {
+        expect(find.text('Issue at Part 23'), findsOneWidget);
+        expect(find.text('Retry From Part 23'), findsOneWidget);
+        expect(find.text('Skip Part 23 & Continue'), findsOneWidget);
+        expect(find.text('Back to Plan Review'), findsOneWidget);
+      });
+      await tester.tap(find.text('Retry From Part 23'));
+      await tester.pumpAndSettle();
+      expect(retried, isTrue);
+
+      await openDialog(tester, () {});
+      await tester.tap(find.text('Skip Part 23 & Continue'));
+      await tester.pumpAndSettle();
+      expect(skipped, isTrue);
+
+      await openDialog(tester, () {});
+      await tester.tap(find.text('Back to Plan Review'));
+      await tester.pumpAndSettle();
+      expect(reviewed, isTrue);
     },
   );
 }

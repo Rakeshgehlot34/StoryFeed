@@ -64,4 +64,14 @@ class ProcessingController extends Notifier<ProcessingProgress> {
     final jobNotifier = ref.read(exportJobControllerProvider.notifier);
     await jobNotifier.cancelActiveJob();
   }
+
+  Future<bool> retryFromFailedPart() async {
+    return ref.read(exportJobControllerProvider.notifier).retryFromFailedPart();
+  }
+
+  Future<bool> skipFailedPartAndContinue(int partIndex) async {
+    return ref
+        .read(exportJobControllerProvider.notifier)
+        .skipFailedPartAndContinue(partIndex);
+  }
 }

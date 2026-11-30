@@ -9,9 +9,12 @@ import '../../split_config/domain/models/overlay_spec.dart';
 class OverlayRenderer {
   OverlayRenderer._();
 
-  /// Renders [text] onto a transparent canvas of size [width] x [height] and writes PNG to [outputPath].
+  /// Renders [text] and optional [secondaryText] onto a transparent canvas of
+  /// size [width] x [height] and writes the composite PNG to [outputPath].
   static Future<String> renderToPngFile({
     required String text,
+    String? secondaryText,
+    OverlayPosition? secondaryPosition,
     required int width,
     required int height,
     required OverlaySpec overlaySpec,
@@ -20,6 +23,52 @@ class OverlayRenderer {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
 
+    if (text.trim().isNotEmpty) {
+      _drawPill(
+        canvas: canvas,
+        text: text.trim(),
+        width: width,
+        height: height,
+        position: overlaySpec.position,
+        overlaySpec: overlaySpec,
+      );
+    }
+
+    if (secondaryText != null && secondaryText.trim().isNotEmpty) {
+      _drawPill(
+        canvas: canvas,
+        text: secondaryText.trim(),
+        width: width,
+        height: height,
+        position:
+            secondaryPosition ?? overlaySpec.position.oppositeVerticalPosition,
+        overlaySpec: overlaySpec,
+      );
+    }
+
+    // Convert picture to image and encode to PNG
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(width, height);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+
+    if (byteData == null) {
+      throw StateError('Failed to encode overlay image to PNG byte data.');
+    }
+
+    final Uint8List pngBytes = byteData.buffer.asUint8List();
+    final file = File(outputPath);
+    await file.writeAsBytes(pngBytes, flush: true);
+    return outputPath;
+  }
+
+  static void _drawPill({
+    required ui.Canvas canvas,
+    required String text,
+    required int width,
+    required int height,
+    required OverlayPosition position,
+    required OverlaySpec overlaySpec,
+  }) {
     final paragraphStyle = ui.ParagraphStyle(
       textAlign: ui.TextAlign.center,
       textDirection: ui.TextDirection.ltr,
@@ -47,29 +96,34 @@ class OverlayRenderer {
     final paragraph = builder.build()
       ..layout(ui.ParagraphConstraints(width: maxTextWidth));
 
-    final textWidth = paragraph.maxIntrinsicWidth;
+    // When text wraps to multiple lines, constrain box width to maxTextWidth.
+    final textWidth =
+        paragraph.maxIntrinsicWidth.clamp(1.0, maxTextWidth).toDouble();
     final textHeight = paragraph.height;
 
-    // Background pill/box padding
+    // Relayout paragraph tightly so centered multi-line glyphs align inside box.
+    final alignedBuilder = ui.ParagraphBuilder(paragraphStyle)
+      ..pushStyle(textStyle)
+      ..addText(text);
+    final alignedParagraph = alignedBuilder.build()
+      ..layout(ui.ParagraphConstraints(width: textWidth));
+
     const horizontalPadding = 32.0;
     const verticalPadding = 16.0;
 
-    // Calculate vertical position honoring safe areas
-    final targetY = (height * overlaySpec.position.yOffsetFraction).clamp(
+    final targetY = (height * position.yOffsetFraction).clamp(
       verticalPadding + 16.0,
       height - textHeight - verticalPadding - 16.0,
     );
 
-    // Calculate horizontal position honoring alignment presets
-    double targetX;
-    if (overlaySpec.position == OverlayPosition.topLeft ||
-        overlaySpec.position == OverlayPosition.bottomLeft) {
+    final double targetX;
+    if (position == OverlayPosition.topLeft ||
+        position == OverlayPosition.bottomLeft) {
       targetX = horizontalPadding + 16.0;
-    } else if (overlaySpec.position == OverlayPosition.topRight ||
-        overlaySpec.position == OverlayPosition.bottomRight) {
+    } else if (position == OverlayPosition.topRight ||
+        position == OverlayPosition.bottomRight) {
       targetX = width - textWidth - horizontalPadding - 16.0;
     } else {
-      // topCenter, center, bottomCenter
       targetX = (width - textWidth) / 2.0;
     }
 
@@ -80,7 +134,6 @@ class OverlayRenderer {
       textHeight + (verticalPadding * 2),
     );
 
-    // Draw background rounded box
     final boxPaint = ui.Paint()
       ..color = overlaySpec.boxColor
       ..style = ui.PaintingStyle.fill;
@@ -88,27 +141,11 @@ class OverlayRenderer {
     canvas.drawRRect(
       ui.RRect.fromRectAndRadius(
         boxRect,
-        ui.Radius.circular(boxRect.height / 2),
+        ui.Radius.circular((verticalPadding * 2).clamp(16.0, 28.0)),
       ),
       boxPaint,
     );
 
-    // Draw paragraph
-    canvas.drawParagraph(paragraph, ui.Offset(targetX, targetY));
-
-    // Convert picture to image and encode to PNG
-    final picture = recorder.endRecording();
-    final image = await picture.toImage(width, height);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-
-    if (byteData == null) {
-      throw StateError('Failed to encode overlay image to PNG byte data.');
-    }
-
-    final Uint8List pngBytes = byteData.buffer.asUint8List();
-    final file = File(outputPath);
-    await file.writeAsBytes(pngBytes, flush: true);
-
-    return outputPath;
+    canvas.drawParagraph(alignedParagraph, ui.Offset(targetX, targetY));
   }
 }

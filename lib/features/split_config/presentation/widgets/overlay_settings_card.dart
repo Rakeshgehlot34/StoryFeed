@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/models/overlay_spec.dart';
+import 'section_messages_panel.dart';
 
 /// Configuration card for text overlays, part auto-labels, and safe area positioning.
 class OverlaySettingsCard extends StatelessWidget {
@@ -77,6 +78,15 @@ class OverlaySettingsCard extends StatelessWidget {
             if (overlaySpec.partLabelMode != PartLabelMode.never) ...[
               const SizedBox(height: 16),
               _buildTemplateInput(context),
+            ],
+            const SizedBox(height: 16),
+            const Divider(height: 1),
+            const SizedBox(height: 14),
+            SectionMessagesPanel(
+              overlaySpec: overlaySpec,
+              onOverlayChanged: onOverlayChanged,
+            ),
+            if (overlaySpec.hasAnyProjectOverlay) ...[
               const SizedBox(height: 16),
               const Divider(height: 1),
               const SizedBox(height: 16),

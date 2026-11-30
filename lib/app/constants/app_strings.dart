@@ -124,7 +124,7 @@ class AppStrings {
   static const String setSectionAbout = 'About & Privacy';
   static const String setVersion = 'Version';
   static const String setPrivacy =
-      'Privacy Notice: All video processing occurs strictly on your local device. No media or telemetry is ever uploaded to external servers.';
+      'Privacy Notice: All video splitting & encoding run offline on your device. Network access (INTERNET) is used only when you explicitly run Gemini AI metadata generation or YouTube Studio upload.';
   static const String setResetAll = 'Reset All Settings to Default';
   static const String setResetConfirm =
       'Are you sure you want to reset all preferences? This action cannot be undone.';

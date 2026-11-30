@@ -24,6 +24,8 @@ class ErrorMapper {
       PlanValidationException(:final message) => message,
       StorageAccessException(:final message, :final path) =>
         '$message (Path: $path)',
+      YouTubePublishException(:final message, :final statusCode) =>
+        statusCode != null ? 'YouTube ($statusCode): $message' : message,
       _ => 'An unexpected error occurred: ${error.toString()}',
     };
   }

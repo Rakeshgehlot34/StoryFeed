@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../app/constants.dart';
 import '../../../../app/constants/app_strings.dart';
@@ -411,6 +412,12 @@ class SettingsScreen extends ConsumerWidget {
           icon: Icons.info_outline_rounded,
           title: AppConstants.appName,
           subtitle: 'Version ${AppConstants.appVersion}',
+        ),
+        SettingsTile(
+          icon: Icons.rocket_launch_outlined,
+          title: 'YouTube Studio & Gemini AI',
+          subtitle: 'Configure OAuth channel & scheduled Shorts upload queue',
+          onTap: () => context.push(AppRoutes.youtubePublish),
         ),
         SettingsTile(
           icon: Icons.policy_outlined,

@@ -359,7 +359,9 @@ class DashboardScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Export of "${record.videoFileName}" was halted (${record.completedClips.length}/${record.totalClips} completed). Would you like to resume remaining clips?',
+              record.lastFailedPartIndex != null
+                  ? 'Export of "${record.videoFileName}" paused at Part ${record.lastFailedPartIndex} (${record.completedClips.length}/${record.totalClips} saved). Resume without restarting?'
+                  : 'Export of "${record.videoFileName}" was halted (${record.completedClips.length}/${record.totalClips} completed). Would you like to resume remaining clips?',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),

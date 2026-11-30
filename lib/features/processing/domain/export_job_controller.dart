@@ -28,6 +28,7 @@ import '../../output/domain/folder_layout_resolver.dart';
 import '../../output/domain/models/exported_clip.dart';
 import '../../output/domain/safe_clip_replacer.dart';
 import '../../output/presentation/controllers/output_controller.dart';
+import '../../plan_review/domain/models/clip_processing_state.dart';
 import '../../plan_review/presentation/controllers/part_items_controller.dart';
 import '../../player/data/player_service.dart';
 import '../../split_config/domain/models/clip_plan.dart';
@@ -37,6 +38,7 @@ import '../../split_config/domain/models/trim_range.dart';
 import '../../video_picker/domain/models/picked_video.dart';
 import '../../video_picker/presentation/controllers/video_picker_controller.dart';
 import '../data/ffmpeg_video_processor.dart';
+import 'export_config_serializer.dart';
 import 'models/part_progress_state.dart';
 import 'models/processing_progress.dart';
 import 'video_processor.dart';
@@ -57,6 +59,10 @@ class ExportJobRecord {
   final int currentClipIndex;
   final int totalClips;
   final DateTime createdAt;
+  final Map<String, Object?>? splitConfigJson;
+  final Map<String, Object?>? clipPlanJson;
+  final int? lastFailedPartIndex;
+  final String? lastErrorMessage;
 
   const ExportJobRecord({
     required this.id,
@@ -71,6 +77,10 @@ class ExportJobRecord {
     required this.currentClipIndex,
     required this.totalClips,
     required this.createdAt,
+    this.splitConfigJson,
+    this.clipPlanJson,
+    this.lastFailedPartIndex,
+    this.lastErrorMessage,
   });
 
   Map<String, dynamic> toJson() => {
@@ -86,35 +96,51 @@ class ExportJobRecord {
         'currentClipIndex': currentClipIndex,
         'totalClips': totalClips,
         'createdAt': createdAt.toIso8601String(),
+        'splitConfigJson': splitConfigJson,
+        'clipPlanJson': clipPlanJson,
+        'lastFailedPartIndex': lastFailedPartIndex,
+        'lastErrorMessage': lastErrorMessage,
       };
 
-  factory ExportJobRecord.fromJson(Map<String, dynamic> json) =>
-      ExportJobRecord(
-        id: json['id'] as String,
-        inputPath: json['inputPath'] as String,
-        videoFileName: json['videoFileName'] as String,
-        baseName: json['baseName'] as String,
-        totalDurationSeconds: (json['totalDurationSeconds'] as num).toDouble(),
-        segments: (json['segments'] as List<dynamic>)
-            .map((e) => ClipSegment.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        selectedIndices: (json['selectedIndices'] as List<dynamic>?)
-            ?.map((e) => (e as num).toInt())
-            .toList(),
-        outputDirectoryPath: json['outputDirectoryPath'] as String,
-        completedClips: (json['completedClips'] as List<dynamic>)
-            .map((e) => ExportedClip.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        currentClipIndex: json['currentClipIndex'] as int,
-        totalClips: json['totalClips'] as int,
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
-            DateTime.now(),
-      );
+  factory ExportJobRecord.fromJson(Map<String, dynamic> json) {
+    final rawSplitCfg = json['splitConfigJson'];
+    final rawClipPlan = json['clipPlanJson'];
+    return ExportJobRecord(
+      id: json['id'] as String,
+      inputPath: json['inputPath'] as String,
+      videoFileName: json['videoFileName'] as String,
+      baseName: json['baseName'] as String,
+      totalDurationSeconds: (json['totalDurationSeconds'] as num).toDouble(),
+      segments: (json['segments'] as List<dynamic>)
+          .map((e) => ClipSegment.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      selectedIndices: (json['selectedIndices'] as List<dynamic>?)
+          ?.map((e) => (e as num).toInt())
+          .toList(),
+      outputDirectoryPath: json['outputDirectoryPath'] as String,
+      completedClips: (json['completedClips'] as List<dynamic>)
+          .map((e) => ExportedClip.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      currentClipIndex: json['currentClipIndex'] as int,
+      totalClips: json['totalClips'] as int,
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.now(),
+      splitConfigJson:
+          rawSplitCfg is Map ? Map<String, Object?>.from(rawSplitCfg) : null,
+      clipPlanJson:
+          rawClipPlan is Map ? Map<String, Object?>.from(rawClipPlan) : null,
+      lastFailedPartIndex: (json['lastFailedPartIndex'] as num?)?.toInt(),
+      lastErrorMessage: json['lastErrorMessage'] as String?,
+    );
+  }
 
   ExportJobRecord copyWith({
     List<ExportedClip>? completedClips,
     int? currentClipIndex,
     List<int>? selectedIndices,
+    int? lastFailedPartIndex,
+    String? lastErrorMessage,
+    bool clearFailure = false,
   }) =>
       ExportJobRecord(
         id: id,
@@ -129,6 +155,13 @@ class ExportJobRecord {
         currentClipIndex: currentClipIndex ?? this.currentClipIndex,
         totalClips: totalClips,
         createdAt: createdAt,
+        splitConfigJson: splitConfigJson,
+        clipPlanJson: clipPlanJson,
+        lastFailedPartIndex: clearFailure
+            ? null
+            : (lastFailedPartIndex ?? this.lastFailedPartIndex),
+        lastErrorMessage:
+            clearFailure ? null : (lastErrorMessage ?? this.lastErrorMessage),
       );
 }
 
@@ -334,6 +367,9 @@ class ExportJobController extends Notifier<ExportJobState> {
       currentClipIndex: 1,
       totalClips: allSegments.length,
       createdAt: DateTime.now(),
+      splitConfigJson: ExportConfigSerializer.splitConfigToJson(config),
+      clipPlanJson:
+          plan != null ? ExportConfigSerializer.clipPlanToJson(plan) : null,
     );
 
     // 2. Persist Source, Project, and Parts into Drift SQLite database (R2)
@@ -575,7 +611,7 @@ class ExportJobController extends Notifier<ExportJobState> {
           formattedName: partName,
         );
 
-        final String? overlayMessage = config.overlaySpec.resolveText(
+        final resolvedOverlay = config.overlaySpec.resolveStructured(
           partIndex: part.partIndex,
           totalParts: totalTarget,
           baseName: sourceName,
@@ -589,7 +625,8 @@ class ExportJobController extends Notifier<ExportJobState> {
               startSeconds: partStart,
               endSeconds: partStart + partDuration,
               formattedName: partName,
-              resolvedMessage: overlayMessage,
+              resolvedMessage: resolvedOverlay.primaryText,
+              resolvedSecondaryMessage: resolvedOverlay.secondaryText,
             ),
           ],
           canvasSpec: config.canvasSpec,
@@ -721,17 +758,46 @@ class ExportJobController extends Notifier<ExportJobState> {
     return true;
   }
 
-  /// Resumes an interrupted export job starting from its remaining unfinished clips.
+  /// Resumes an interrupted or failed export job starting from its remaining unfinished clips
+  /// while restoring persisted [SplitConfig] and [ClipPlan] settings.
   Future<bool> resumeInterruptedJob() async {
-    final record = state.interruptedJob;
-    if (record == null) return false;
+    final record = state.interruptedJob ?? state.activeRecord;
+    if (record == null || state.isExporting) return false;
+    return _resumeRecord(record);
+  }
 
-    if (state.isExporting) return false;
+  /// Retries export cleanly from the failed part onward without re-encoding already saved clips.
+  Future<bool> retryFromFailedPart() async {
+    final record = state.activeRecord ?? state.interruptedJob;
+    if (record == null || state.isExporting) return false;
+    return _resumeRecord(record);
+  }
 
-    // Release any active players
+  /// Skips [partIndex] after a failure and resumes the rest of the unfinished queue.
+  Future<bool> skipFailedPartAndContinue(int partIndex) async {
+    final record = state.activeRecord ?? state.interruptedJob;
+    if (record == null || state.isExporting) return false;
+
+    final currentTargets = record.selectedIndices != null
+        ? record.selectedIndices!.toSet()
+        : record.segments.map((s) => s.index).toSet();
+    currentTargets.remove(partIndex);
+
+    final updatedRecord = record.copyWith(
+      selectedIndices: currentTargets.toList()..sort(),
+      clearFailure: true,
+    );
+    ref
+        .read(partItemsControllerProvider.notifier)
+        .updateStatus(partIndex, ClipProcessingStatus.notProcessed);
+
+    await _persistJobRecord(updatedRecord);
+    return _resumeRecord(updatedRecord);
+  }
+
+  Future<bool> _resumeRecord(ExportJobRecord record) async {
     await PlayerService.instance.stopAndRelease();
 
-    // Verify existing files on disk
     final partRepo = ref.read(partRepositoryProvider);
     await partRepo.verifyFilesExistence(record.id);
 
@@ -750,7 +816,17 @@ class ExportJobController extends Notifier<ExportJobState> {
         .toList();
 
     if (remainingSegments.isEmpty) {
-      await discardInterruptedJob();
+      await _onJobSucceeded(record, record.completedClips);
+      state = state.copyWith(
+        progress: ProcessingProgress(
+          status: ProcessingStatus.completed,
+          currentClipIndex: record.completedClips.length,
+          totalClips: record.completedClips.length,
+          currentClipProgress: 1.0,
+          overallProgress: 1.0,
+          outputPaths: record.completedClips.map((c) => c.path).toList(),
+        ),
+      );
       return true;
     }
 
@@ -758,28 +834,40 @@ class ExportJobController extends Notifier<ExportJobState> {
       'Resuming export job ${record.id} for ${remainingSegments.length} unfinished clips',
     );
 
+    final partNotifier = ref.read(partItemsControllerProvider.notifier);
+    for (final clip in record.completedClips) {
+      partNotifier.markProcessed(clip.partIndex, clip.path);
+    }
     for (final seg in remainingSegments) {
-      ref.read(partItemsControllerProvider.notifier).markProcessing(seg.index);
+      partNotifier.markProcessing(seg.index);
     }
 
+    final cleanRecord = record.copyWith(clearFailure: true);
     state = state.copyWith(
-      activeRecord: () => record,
+      activeRecord: () => cleanRecord,
       interruptedJob: () => null,
       progress: ProcessingProgress(
         status: ProcessingStatus.preparing,
-        currentClipIndex: record.completedClips.length + 1,
-        totalClips: record.totalClips,
+        currentClipIndex: 1,
+        totalClips: remainingSegments.length,
         currentClipName: remainingSegments.first.formattedName,
-        outputPaths: record.completedClips.map((c) => c.path).toList(),
+        outputPaths: cleanRecord.completedClips.map((c) => c.path).toList(),
       ),
     );
 
-    const config = SplitConfig();
+    final restoredConfig = cleanRecord.splitConfigJson != null
+        ? ExportConfigSerializer.splitConfigFromJson(
+            cleanRecord.splitConfigJson!,
+          )
+        : const SplitConfig();
+    final restoredPlan =
+        ExportConfigSerializer.clipPlanFromJson(cleanRecord.clipPlanJson);
+
     return _runExportPipeline(
-      record: record,
+      record: cleanRecord,
       segmentsToProcess: remainingSegments,
-      config: config,
-      plan: null,
+      config: restoredConfig,
+      plan: restoredPlan,
     );
   }
 
@@ -833,10 +921,12 @@ class ExportJobController extends Notifier<ExportJobState> {
     );
 
     final completedClips = List<ExportedClip>.from(record.completedClips);
+    var latestRecord = record;
+    var failureHandled = false;
     final totalToProcess = segmentsToProcess.length;
     final isTwoStage = config.mode == SplitMode.fast;
 
-    final jobStartTime = record.createdAt;
+    final jobStartTime = DateTime.now();
 
     _processorSubscription = stream.listen(
       (progress) async {
@@ -987,28 +1077,44 @@ class ExportJobController extends Notifier<ExportJobState> {
               AppLogger.warning('Database update error on clip completion: $e');
             }
 
-            final updatedRecord = record.copyWith(
-              completedClips: completedClips,
+            latestRecord = latestRecord.copyWith(
+              completedClips: List.unmodifiable(completedClips),
               currentClipIndex: completedClips.length + 1,
+              clearFailure: true,
             );
-            await _persistJobRecord(updatedRecord);
+            state = state.copyWith(activeRecord: () => latestRecord);
+            await _persistJobRecord(latestRecord);
           }
         }
 
         if (adjustedProgress.status == ProcessingStatus.completed) {
-          await _onJobSucceeded(record, completedClips);
+          await _onJobSucceeded(latestRecord, completedClips);
           if (!completer.isCompleted) completer.complete(true);
         } else if (adjustedProgress.status == ProcessingStatus.error) {
-          await _onJobFailed(
-            adjustedProgress.errorMessage,
-            segmentsToProcess,
-            progress.currentClipIndex,
-          );
+          if (!failureHandled) {
+            failureHandled = true;
+            await _onJobFailed(
+              adjustedProgress.errorMessage,
+              latestRecord,
+              segmentsToProcess,
+              progress.currentClipIndex,
+            );
+          }
           if (!completer.isCompleted) completer.complete(false);
         }
       },
       onError: (Object err) async {
-        await _onJobFailed(err.toString(), segmentsToProcess, 1);
+        if (!failureHandled) {
+          failureHandled = true;
+          final fallbackSlot =
+              (completedClips.length - record.completedClips.length) + 1;
+          await _onJobFailed(
+            err.toString(),
+            latestRecord,
+            segmentsToProcess,
+            fallbackSlot,
+          );
+        }
         if (!completer.isCompleted) completer.complete(false);
       },
       cancelOnError: true,
@@ -1063,45 +1169,70 @@ class ExportJobController extends Notifier<ExportJobState> {
       AppLogger.warning('Error completing export job: $e');
     } finally {
       await ForegroundServiceManager.stop();
-      state = state.copyWith(activeRecord: () => null);
+      state = state.copyWith(
+        activeRecord: () => null,
+        interruptedJob: () => null,
+      );
     }
   }
 
   Future<void> _onJobFailed(
     String? error,
+    ExportJobRecord latestRecord,
     List<ClipSegment> segmentsToProcess,
     int failedIndex,
   ) async {
     AppLogger.error('Export job failed: $error');
-    final activeId = state.activeRecord?.id;
-    if (failedIndex >= 1 && failedIndex <= segmentsToProcess.length) {
-      final failedSegment = segmentsToProcess[failedIndex - 1];
+    final activeId = latestRecord.id;
+    int? resolvedFailedPartIndex;
+
+    if (segmentsToProcess.isNotEmpty) {
+      final safePos = (failedIndex - 1).clamp(0, segmentsToProcess.length - 1);
+      final failedSegment = segmentsToProcess[safePos];
+      resolvedFailedPartIndex = failedSegment.index;
       ref
           .read(partItemsControllerProvider.notifier)
           .markFailed(failedSegment.index, error ?? 'Processing error');
 
-      if (activeId != null) {
-        try {
-          final partRepo = ref.read(partRepositoryProvider);
-          await partRepo.updatePartStageStatus(
-            projectId: activeId,
-            partIndex: failedSegment.index,
-            stage: 'planned',
-            status: 'failed',
-            errorMessage: error,
-          );
-          final jobRepo = ref.read(jobRepositoryProvider);
-          await jobRepo.markJobFailed(activeId, error ?? 'Processing error');
-        } catch (_) {}
-      }
+      try {
+        final partRepo = ref.read(partRepositoryProvider);
+        await partRepo.updatePartStageStatus(
+          projectId: activeId,
+          partIndex: failedSegment.index,
+          stage: 'planned',
+          status: 'failed',
+          errorMessage: error,
+        );
+        final jobRepo = ref.read(jobRepositoryProvider);
+        await jobRepo.markJobFailed(activeId, error ?? 'Processing error');
+      } catch (_) {}
     }
+
+    final failedRecord = latestRecord.copyWith(
+      lastFailedPartIndex: resolvedFailedPartIndex,
+      lastErrorMessage: error ?? 'Processing error',
+    );
+    await _persistJobRecord(failedRecord);
+
+    state = state.copyWith(
+      activeRecord: () => failedRecord,
+      interruptedJob: () => failedRecord,
+      progress: state.progress.copyWith(
+        status: ProcessingStatus.error,
+        errorMessage: error ?? 'Video processing encountered an error.',
+        failedPartIndex: resolvedFailedPartIndex,
+      ),
+    );
+
     try {
       final processor = ref.read(videoProcessorProvider);
       await processor.cancel();
     } catch (_) {}
     try {
       await ForegroundServiceManager.showCompleted(
-        title: 'Export Failed',
+        title: resolvedFailedPartIndex != null
+            ? 'Export Paused at Part $resolvedFailedPartIndex'
+            : 'Export Failed',
         message: error ?? 'Video processing encountered an error.',
       );
     } catch (_) {}

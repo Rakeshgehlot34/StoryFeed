@@ -36,6 +36,21 @@ class SplitConfigController extends Notifier<SplitConfig> {
     final savedAutoLabel = prefs.getBool(AppConstants.prefKeyOverlayAutoLabel);
     final savedTemplate = prefs.getString(AppConstants.prefKeyOverlayTemplate);
     final savedPosStr = prefs.getString(AppConstants.prefKeyOverlayPosition);
+    final savedMidEnabled = prefs.getBool(
+      AppConstants.prefKeyOverlayMidPartsEnabled,
+    );
+    final savedMidMsg = prefs.getString(
+      AppConstants.prefKeyOverlayMidPartsMessage,
+    );
+    final savedLastEnabled = prefs.getBool(
+      AppConstants.prefKeyOverlayLastPartEnabled,
+    );
+    final savedLastMsg = prefs.getString(
+      AppConstants.prefKeyOverlayLastPartMessage,
+    );
+    final savedCombineStr = prefs.getString(
+      AppConstants.prefKeyOverlayCombineMode,
+    );
     final savedCrop = prefs.getBool(AppConstants.prefKeyCropToFill);
     final savedVertPosStr = prefs.getString(
       AppConstants.prefKeyVerticalPosition,
@@ -112,10 +127,19 @@ class SplitConfigController extends Notifier<SplitConfig> {
       };
     }
 
+    final combineMode = savedCombineStr == OverlayCombineMode.replace.name
+        ? OverlayCombineMode.replace
+        : OverlayCombineMode.together;
+
     final overlay = OverlaySpec(
       partLabelMode: partLabelMode,
       template: savedTemplate ?? 'Part {n}/{total}',
       position: overlayPos,
+      midPartsMessageEnabled: savedMidEnabled ?? false,
+      midPartsMessage: savedMidMsg ?? 'To Be Continued...',
+      lastPartMessageEnabled: savedLastEnabled ?? false,
+      lastPartMessage: savedLastMsg ?? 'The End',
+      combineMode: combineMode,
     );
 
     state = SplitConfig(
@@ -175,6 +199,26 @@ class SplitConfigController extends Notifier<SplitConfig> {
     _persistBool(AppConstants.prefKeyOverlayAutoLabel, spec.autoLabel);
     _persistString(AppConstants.prefKeyOverlayTemplate, spec.template);
     _persistString(AppConstants.prefKeyOverlayPosition, spec.position.name);
+    _persistBool(
+      AppConstants.prefKeyOverlayMidPartsEnabled,
+      spec.midPartsMessageEnabled,
+    );
+    _persistString(
+      AppConstants.prefKeyOverlayMidPartsMessage,
+      spec.midPartsMessage,
+    );
+    _persistBool(
+      AppConstants.prefKeyOverlayLastPartEnabled,
+      spec.lastPartMessageEnabled,
+    );
+    _persistString(
+      AppConstants.prefKeyOverlayLastPartMessage,
+      spec.lastPartMessage,
+    );
+    _persistString(
+      AppConstants.prefKeyOverlayCombineMode,
+      spec.combineMode.name,
+    );
   }
 
   void setPartLabelMode(PartLabelMode mode) {

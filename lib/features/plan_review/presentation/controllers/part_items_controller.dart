@@ -81,6 +81,19 @@ class PartItemsController extends Notifier<List<PartItem>> {
     );
   }
 
+  void selectFromPartOrUnfinished(
+    int failedPartIndex, {
+    Set<int> completedIndices = const {},
+  }) {
+    _update(
+      PartSelectionHelpers.selectFromPartOrUnfinished(
+        state,
+        failedPartIndex,
+        completedIndices: completedIndices,
+      ),
+    );
+  }
+
   void updateStatus(
     int partIndex,
     ClipProcessingStatus newStatus, {

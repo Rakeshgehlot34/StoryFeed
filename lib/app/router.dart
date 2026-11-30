@@ -25,6 +25,7 @@ import '../features/settings/presentation/screens/settings_screen.dart';
 import '../features/split_config/presentation/screens/split_config_screen.dart';
 import '../features/utility/presentation/screens/global_error_screen.dart';
 import '../features/utility/presentation/screens/unsupported_video_screen.dart';
+import '../features/youtube/presentation/screens/youtube_publish_screen.dart';
 import '../shared/widgets/app_scaffold.dart';
 import 'constants.dart';
 
@@ -223,6 +224,26 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.results,
         name: AppRoutes.resultsName,
         builder: (context, state) => const ResultsScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.youtubePublish,
+        name: AppRoutes.youtubePublishName,
+        builder: (context, state) {
+          final extra = state.extra;
+          if (extra is Map) {
+            final map = Map<String, Object?>.from(extra);
+            final rawClips = map['clips'];
+            final clips = rawClips is List
+                ? rawClips.whereType<ExportedClip>().toList()
+                : const <ExportedClip>[];
+            final baseName = map['baseName'] as String?;
+            return YouTubePublishScreen(
+              initialClips: clips,
+              seriesBaseName: baseName,
+            );
+          }
+          return const YouTubePublishScreen();
+        },
       ),
       GoRoute(
         path: AppRoutes.player,

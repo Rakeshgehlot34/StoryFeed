@@ -35,6 +35,15 @@ class AppConstants {
       'pref_overlay_part_label_mode';
   static const String prefKeyOverlayTemplate = 'pref_overlay_template';
   static const String prefKeyOverlayPosition = 'pref_overlay_position';
+  static const String prefKeyOverlayMidPartsEnabled =
+      'pref_overlay_mid_parts_enabled';
+  static const String prefKeyOverlayMidPartsMessage =
+      'pref_overlay_mid_parts_message';
+  static const String prefKeyOverlayLastPartEnabled =
+      'pref_overlay_last_part_enabled';
+  static const String prefKeyOverlayLastPartMessage =
+      'pref_overlay_last_part_message';
+  static const String prefKeyOverlayCombineMode = 'pref_overlay_combine_mode';
   static const String prefKeyVerticalPosition = 'pref_vertical_position';
   static const String prefKeyVerticalOffsetFraction =
       'pref_vertical_offset_fraction';
@@ -45,6 +54,11 @@ class AppConstants {
   static const String prefKeyShowNotification = 'pref_show_notification';
   static const String prefKeyLowStorageThreshold = 'pref_low_storage_threshold';
   static const String prefKeyProjectsHistory = 'pref_projects_history';
+  static const String prefKeyGeminiApiKey = 'pref_gemini_api_key';
+  static const String prefKeyYouTubeClientId = 'pref_youtube_client_id';
+  static const String prefKeyYouTubeChannelTitle = 'pref_youtube_channel_title';
+  static const String prefKeyYouTubePublishQueue =
+      'pref_youtube_publish_queue_v1';
 }
 
 /// Route paths and route names for GoRouter declarative navigation.
@@ -110,6 +124,9 @@ class AppRoutes {
 
   static const String results = '/results';
   static const String resultsName = 'results';
+
+  static const String youtubePublish = '/youtube-publish';
+  static const String youtubePublishName = 'youtube-publish';
 
   // Dedicated Video Player
   static const String player = '/player';

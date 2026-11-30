@@ -142,20 +142,20 @@ Render text overlay badges in Flutter using `dart:ui` (`PictureRecorder` and `Ca
 
 ---
 
-## ADR 008: 100% Local-Only Offline Processing (Zero Network & Zero Analytics)
+## ADR 008: Local-First On-Device Processing & Opt-In Creator APIs
 
-- **Status:** Accepted
-- **Date:** 2026-11-17
+- **Status:** Amended (Opt-In YouTube Studio & Gemini Publishing)
+- **Date:** 2026-11-30
 
 ### Context
-Video creators frequently handle unreleased, sensitive, or personal footage. Uploading video chunks to remote cloud servers for transcoding introduces bandwidth costs, latency, privacy risks, and infrastructure bills.
+Video creators frequently handle unreleased, sensitive, or personal footage. Uploading raw footage to third-party transcoding servers introduces privacy risks and infrastructure costs. However, creators also requested direct optional publishing to YouTube Studio (`videos.insert` with `publishAt`) and Gemini AI metadata assistance.
 
 ### Decision
-Process all media strictly on-device using local FFmpeg binaries and local persistent storage. The app includes zero network permissions (`android.permission.INTERNET` is omitted), zero remote tracking SDKs, and zero telemetry analytics.
+Keep **100% of video splitting, filtering, and FFmpeg transcoding strictly on-device**. Declare `android.permission.INTERNET` strictly for user-initiated Gemini AI metadata generation and direct PKCE OAuth / resumable chunked uploads to YouTube Data API v3, using pure Dart (`dart:io` `HttpClient` + `HttpServer`) with zero third-party telemetry SDKs.
 
 ### Consequences
-- **Positive:** Complete creator privacy; zero cloud operating costs; full functionality in airplane mode or remote locations.
-- **Negative:** Transcode speed and battery consumption depend entirely on local device hardware CPU capabilities.
+- **Positive:** Creators retain full privacy during editing/splitting, incur zero intermediate server costs, and can optionally publish scheduled series directly to YouTube Studio without adding third-party pub networking packages.
+- **Negative:** Direct Gemini/YouTube calls require user-supplied credentials/OAuth Client ID when publishing from personal builds.
 
 ---
 

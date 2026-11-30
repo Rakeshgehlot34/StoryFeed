@@ -85,5 +85,100 @@ void main() {
         expect(message, equals('[vlog] Part 1 of 2 (1/2)'));
       },
     );
+
+    test(
+      '6. Section messages: mid-parts (To Be Continued) + last-part (The End) in together & replace modes',
+      () {
+        const specTogether = OverlaySpec(
+          partLabelMode: PartLabelMode.auto,
+          template: 'Part {n}/{total}',
+          midPartsMessageEnabled: true,
+          midPartsMessage: 'To Be Continued...',
+          lastPartMessageEnabled: true,
+          lastPartMessage: 'The End',
+          combineMode: OverlayCombineMode.together,
+        );
+
+        final p1 = specTogether.resolveStructured(
+          partIndex: 1,
+          totalParts: 5,
+          baseName: baseName,
+        );
+        expect(p1.primaryText, equals('Part 1/5'));
+        expect(p1.secondaryText, equals('To Be Continued...'));
+
+        final p4 = specTogether.resolveStructured(
+          partIndex: 4,
+          totalParts: 5,
+          baseName: baseName,
+        );
+        expect(p4.primaryText, equals('Part 4/5'));
+        expect(p4.secondaryText, equals('To Be Continued...'));
+
+        final p5 = specTogether.resolveStructured(
+          partIndex: 5,
+          totalParts: 5,
+          baseName: baseName,
+        );
+        expect(p5.primaryText, equals('Part 5/5'));
+        expect(p5.secondaryText, equals('The End'));
+
+        // Single-part video -> Part 1 is Last Part -> gets ONLY The End (no auto label)
+        final single = specTogether.resolveStructured(
+          partIndex: 1,
+          totalParts: 1,
+          baseName: baseName,
+        );
+        expect(single.primaryText, equals('The End'));
+        expect(single.secondaryText, isNull);
+
+        // Replace mode swaps Part label for section message
+        final specReplace = specTogether.copyWith(
+          combineMode: OverlayCombineMode.replace,
+        );
+        final rep1 = specReplace.resolveStructured(
+          partIndex: 2,
+          totalParts: 5,
+          baseName: baseName,
+        );
+        expect(rep1.primaryText, equals('To Be Continued...'));
+        expect(rep1.secondaryText, isNull);
+
+        // Disabling mid & last switches cleanly denies them
+        final specDenied = specTogether.copyWith(
+          midPartsMessageEnabled: false,
+          lastPartMessageEnabled: false,
+        );
+        expect(
+          specDenied
+              .resolveStructured(
+                partIndex: 1,
+                totalParts: 5,
+                baseName: baseName,
+              )
+              .secondaryText,
+          isNull,
+        );
+        expect(
+          specDenied
+              .resolveStructured(
+                partIndex: 5,
+                totalParts: 5,
+                baseName: baseName,
+              )
+              .secondaryText,
+          isNull,
+        );
+
+        // Per-part hide suppresses both primary and secondary overlays
+        final hidden = specTogether.resolveStructured(
+          partIndex: 5,
+          totalParts: 5,
+          baseName: baseName,
+          perPartOverride: PartLabelOverride.hide,
+        );
+        expect(hidden.isEmpty, isTrue);
+      },
+    );
   });
 }

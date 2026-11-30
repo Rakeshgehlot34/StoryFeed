@@ -10,8 +10,11 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../shared/services/app_messenger.dart';
 import '../../../../shared/widgets/confirm_dialog.dart';
 import '../../../../shared/widgets/progress_ring.dart';
-import '../controllers/processing_controller.dart';
+import '../../../plan_review/presentation/controllers/part_items_controller.dart';
+import '../../domain/export_job_controller.dart';
 import '../../domain/models/processing_progress.dart';
+import '../controllers/processing_controller.dart';
+import '../widgets/export_recovery_dialog.dart';
 
 class ProcessingScreen extends ConsumerStatefulWidget {
   const ProcessingScreen({super.key});
@@ -123,35 +126,65 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
     final colorScheme = Theme.of(context).colorScheme;
 
     ref.listen<ProcessingProgress>(processingControllerProvider, (prev, next) {
-      if (next.status == ProcessingStatus.completed && mounted) {
+      if (next.status == ProcessingStatus.completed &&
+          prev?.status != ProcessingStatus.completed &&
+          mounted) {
         context.go(AppRoutes.results);
-      } else if (next.status == ProcessingStatus.error && mounted) {
+      } else if (next.status == ProcessingStatus.error &&
+          prev?.status != ProcessingStatus.error &&
+          mounted) {
         final errorMsg = next.errorMessage?.isNotEmpty == true
             ? next.errorMessage!
             : 'An unexpected error occurred while processing the video.';
+        final jobState = ref.read(exportJobControllerProvider);
+        final activeRec = jobState.activeRecord ?? jobState.interruptedJob;
+        final failedIdx =
+            next.failedPartIndex ?? activeRec?.lastFailedPartIndex;
+        final savedCount = activeRec?.completedClips.length ?? 0;
+
         showDialog<void>(
           context: context,
           barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            icon: Icon(
-              Icons.error_outline_rounded,
-              size: 40,
-              color: Theme.of(ctx).colorScheme.error,
-            ),
-            title: const Text('Export Error'),
-            content: Text(
-              errorMsg,
-              style: const TextStyle(fontSize: 14),
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  context.pop();
-                },
-                child: const Text('OK'),
-              ),
-            ],
+          builder: (ctx) => ExportRecoveryDialog(
+            failedPartIndex: failedIdx,
+            savedCount: savedCount,
+            errorMessage: errorMsg,
+            onRetryFromPart: failedIdx != null
+                ? () async {
+                    _stopwatch
+                      ..reset()
+                      ..start();
+                    await ref
+                        .read(processingControllerProvider.notifier)
+                        .retryFromFailedPart();
+                  }
+                : null,
+            onSkipAndContinue: failedIdx != null
+                ? () async {
+                    _stopwatch
+                      ..reset()
+                      ..start();
+                    await ref
+                        .read(processingControllerProvider.notifier)
+                        .skipFailedPartAndContinue(failedIdx);
+                  }
+                : null,
+            onBackToPlanReview: () {
+              if (failedIdx != null) {
+                final completedSet =
+                    activeRec?.completedClips.map((c) => c.partIndex).toSet() ??
+                        const <int>{};
+                ref
+                    .read(partItemsControllerProvider.notifier)
+                    .selectFromPartOrUnfinished(
+                      failedIdx,
+                      completedIndices: completedSet,
+                    );
+              }
+              if (mounted) {
+                context.pop();
+              }
+            },
           ),
         );
       }

@@ -37,6 +37,9 @@
     <!-- Microphone permission for Audio Studio voice-over recording -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Optional Network access for opt-in Gemini AI Metadata & YouTube Studio Upload/Scheduling -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
@@ -86,6 +89,11 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 </manifest>

@@ -96,3 +96,15 @@ final class StorageAccessException extends AppException {
     StackTrace? stackTrace,
   }) : super(message, cause, stackTrace);
 }
+
+/// Thrown when Google OAuth, Gemini metadata generation, or YouTube Data API v3 upload fails.
+final class YouTubePublishException extends AppException {
+  final int? statusCode;
+
+  const YouTubePublishException(
+    String message, {
+    this.statusCode,
+    Object? cause,
+    StackTrace? stackTrace,
+  }) : super(message, cause, stackTrace);
+}

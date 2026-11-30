@@ -25,6 +25,7 @@ class ProcessingProgress {
   final Duration elapsed;
   final Duration? eta;
   final String? errorMessage;
+  final int? failedPartIndex;
   final List<String> outputPaths;
   final Map<int, PartProgressState> partProgressMap;
 
@@ -43,6 +44,7 @@ class ProcessingProgress {
     this.elapsed = Duration.zero,
     this.eta,
     this.errorMessage,
+    this.failedPartIndex,
     this.outputPaths = const [],
     this.partProgressMap = const {},
   });
@@ -71,6 +73,7 @@ class ProcessingProgress {
     Duration? elapsed,
     Duration? eta,
     String? errorMessage,
+    int? failedPartIndex,
     List<String>? outputPaths,
     Map<int, PartProgressState>? partProgressMap,
   }) {
@@ -89,6 +92,7 @@ class ProcessingProgress {
       elapsed: elapsed ?? this.elapsed,
       eta: eta ?? this.eta,
       errorMessage: errorMessage ?? this.errorMessage,
+      failedPartIndex: failedPartIndex ?? this.failedPartIndex,
       outputPaths: outputPaths ?? this.outputPaths,
       partProgressMap: partProgressMap ?? this.partProgressMap,
     );

@@ -14,6 +14,7 @@ class OverlayLivePreview extends StatelessWidget {
   final BackgroundSpec backgroundSpec;
   final OverlaySpec overlaySpec;
   final String? previewText;
+  final String? secondaryPreviewText;
   final int sourceWidth;
   final int sourceHeight;
   final int rotationDegrees;
@@ -28,6 +29,7 @@ class OverlayLivePreview extends StatelessWidget {
     required this.backgroundSpec,
     required this.overlaySpec,
     this.previewText,
+    this.secondaryPreviewText,
     this.sourceWidth = 1920,
     this.sourceHeight = 1080,
     this.rotationDegrees = 0,
@@ -91,7 +93,16 @@ class OverlayLivePreview extends StatelessWidget {
                           constraints.maxHeight,
                         ),
                         if (previewText != null && previewText!.isNotEmpty)
-                          _buildOverlayText(),
+                          _buildOverlayBadge(
+                            previewText!,
+                            overlaySpec.position,
+                          ),
+                        if (secondaryPreviewText != null &&
+                            secondaryPreviewText!.isNotEmpty)
+                          _buildOverlayBadge(
+                            secondaryPreviewText!,
+                            overlaySpec.position.oppositeVerticalPosition,
+                          ),
                         if (onPreviewTap != null)
                           Positioned(
                             bottom: 8,
@@ -218,17 +229,17 @@ class OverlayLivePreview extends StatelessWidget {
     );
   }
 
-  Widget _buildOverlayText() {
+  Widget _buildOverlayBadge(String text, OverlayPosition position) {
     double alignX = 0.0;
-    if (overlaySpec.position == OverlayPosition.topLeft ||
-        overlaySpec.position == OverlayPosition.bottomLeft) {
+    if (position == OverlayPosition.topLeft ||
+        position == OverlayPosition.bottomLeft) {
       alignX = -0.84;
-    } else if (overlaySpec.position == OverlayPosition.topRight ||
-        overlaySpec.position == OverlayPosition.bottomRight) {
+    } else if (position == OverlayPosition.topRight ||
+        position == OverlayPosition.bottomRight) {
       alignX = 0.84;
     }
 
-    final alignY = (overlaySpec.position.yOffsetFraction * 2.0) - 1.0;
+    final alignY = (position.yOffsetFraction * 2.0) - 1.0;
 
     return Align(
       alignment: Alignment(alignX, alignY),
@@ -240,7 +251,7 @@ class OverlayLivePreview extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          previewText!,
+          text,
           style: TextStyle(
             color: overlaySpec.textColor,
             fontSize: (overlaySpec.fontSize * 0.28).clamp(9.0, 16.0),

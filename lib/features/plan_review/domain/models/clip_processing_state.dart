@@ -151,6 +151,40 @@ class PartSelectionHelpers {
     }).toList();
   }
 
+  /// Selects unfinished parts starting from [failedPartIndex], while keeping
+  /// already-processed clips before [failedPartIndex] unchecked so the user
+  /// resumes smoothly from the failed task.
+  static List<PartItem> selectFromPartOrUnfinished(
+    List<PartItem> items,
+    int failedPartIndex, {
+    Set<int> completedIndices = const {},
+  }) {
+    return items.map((item) {
+      final alreadySaved =
+          item.isProcessed || completedIndices.contains(item.index);
+      if (item.index == failedPartIndex) {
+        return item.copyWith(
+          status: ClipProcessingStatus.failed,
+          isSelected: true,
+        );
+      }
+      if (item.index < failedPartIndex && alreadySaved) {
+        return item.copyWith(
+          status: ClipProcessingStatus.processed,
+          isSelected: false,
+        );
+      }
+      return item.copyWith(
+        status: alreadySaved
+            ? ClipProcessingStatus.processed
+            : (item.status == ClipProcessingStatus.processing
+                ? ClipProcessingStatus.notProcessed
+                : item.status),
+        isSelected: !alreadySaved,
+      );
+    }).toList();
+  }
+
   /// Selects only the items whose 1-based index falls within [startPartIndex] and [endPartIndex].
   static List<PartItem> selectRange(
     List<PartItem> items,
@@ -223,7 +257,10 @@ class PartSelectionHelpers {
         final boundaryChanged =
             (prev.startSeconds - newPlan.startSeconds).abs() > 0.05 ||
                 (prev.durationSeconds - newPlan.durationSeconds).abs() > 0.05;
-        final messageChanged = prev.resolvedMessage != newPlan.resolvedMessage;
+        final messageChanged =
+            prev.resolvedMessage != newPlan.resolvedMessage ||
+                prev.planItem?.resolvedSecondaryMessage !=
+                    newPlan.resolvedSecondaryMessage;
 
         if (boundaryChanged || messageChanged) {
           return prev.copyWith(

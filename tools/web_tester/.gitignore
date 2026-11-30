@@ -14,6 +14,11 @@ __pycache__/
 # Keep source code and documentation
 !index.html
 !server.py
+!youtube_ai_service.py
 !README.md
 !.gitignore
+
+# Local OAuth tokens and API keys (never commit)
+.youtube_tokens.json
+.web_secrets.json
 
