@@ -314,7 +314,9 @@ class AudioStudioController extends Notifier<AudioStudioState> {
 
     final baseName = state.config.customFileName?.trim().isNotEmpty == true
         ? state.config.customFileName!.trim()
-        : p.basenameWithoutExtension(video.path);
+        : (video.baseName.trim().isNotEmpty
+            ? video.baseName
+            : p.basenameWithoutExtension(video.path));
 
     final job = JobRecord(
       id: jobId,

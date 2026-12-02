@@ -7,15 +7,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shorts_splitter/features/output/domain/models/exported_clip.dart';
 import 'package:shorts_splitter/features/youtube/data/gemini_metadata_service.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_batch_coordinator.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_clip_source_loader.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_credentials_store.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_oauth_service.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_published_ledger.dart';
+import 'package:shorts_splitter/features/youtube/data/youtube_queue_persistence.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_thumbnail_service.dart';
 import 'package:shorts_splitter/features/youtube/data/youtube_upload_service.dart';
 import 'package:shorts_splitter/features/youtube/domain/models/youtube_publish_models.dart';
+import 'package:shorts_splitter/features/youtube/domain/youtube_metadata_hooks.dart';
 import 'package:shorts_splitter/features/youtube/domain/youtube_metadata_normalizer.dart';
 import 'package:shorts_splitter/features/youtube/domain/youtube_publish_payload_builder.dart';
 import 'package:shorts_splitter/features/youtube/domain/youtube_schedule_calculator.dart';
 import 'package:shorts_splitter/features/youtube/presentation/screens/youtube_publish_screen.dart';
+import 'package:shorts_splitter/features/youtube/presentation/widgets/youtube_queue_item_card.dart';
 import '../../fakes/fake_video_processor.dart';
 
 void main() {
@@ -928,6 +934,694 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Shows setup, multi-key Gemini controls, and folder/video picker even when queue is empty',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(
+              home: YouTubePublishScreen(initialClips: []),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('YouTube Channel Account'), findsOneWidget);
+        expect(find.text('AI Metadata Engine'), findsOneWidget);
+        final mainScroll = find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        );
+        final chooseFolder = find.text('Choose Folder');
+        await tester.scrollUntilVisible(
+          chooseFolder,
+          200,
+          scrollable: mainScroll.first,
+        );
+        expect(chooseFolder, findsOneWidget);
+        expect(find.text('Pick Videos'), findsOneWidget);
+        expect(find.text('Device Folders'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'GeminiMetadataService auto-switches keys on quota/expiry and falls back offline until reset',
+      () async {
+        final calls = <String>[];
+        var k2Status = 200;
+        final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => srv.close(force: true));
+
+        srv.listen((req) async {
+          await req.drain<void>();
+          final key = req.uri.queryParameters['key'] ?? '';
+          calls.add(key);
+          if (key == 'k1_quota') {
+            req.response.statusCode = 429;
+            req.response.write(
+              jsonEncode({
+                'error': {
+                  'code': 429,
+                  'message': 'RESOURCE_EXHAUSTED quota',
+                },
+              }),
+            );
+          } else if (key == 'k2_second' && k2Status == 200) {
+            req.response.statusCode = 200;
+            req.response.write(
+              jsonEncode({
+                'candidates': [
+                  {
+                    'content': {
+                      'parts': [
+                        {
+                          'text': jsonEncode({
+                            'title': 'AI Hook #Shorts',
+                            'description': 'Story recap',
+                            'tags': ['shorts', 'recap'],
+                            'categoryId': '24',
+                            'defaultLanguage': 'en',
+                            'defaultAudioLanguage': 'en',
+                            'pinnedComment': 'Part 2 next!',
+                            'containsSyntheticMedia': false,
+                          }),
+                        },
+                      ],
+                    },
+                  },
+                ],
+              }),
+            );
+          } else {
+            req.response.statusCode = 403;
+            req.response.write(
+              jsonEncode({
+                'error': {
+                  'code': 403,
+                  'message': 'API_KEY_INVALID expired',
+                },
+              }),
+            );
+          }
+          await req.response.close();
+        });
+
+        final svc = GeminiMetadataService(
+          videoProcessor: FakeVideoProcessor(),
+          geminiBaseUrl: 'http://127.0.0.1:${srv.port}',
+        );
+        const item = YouTubePublishItem(
+          clipPath: '/tmp/clip_001.mp4',
+          clipName: 'clip_001.mp4',
+          partIndex: 1,
+          totalParts: 2,
+          durationSeconds: 179.0,
+          width: 1080,
+          height: 1920,
+          title: 'Initial Title',
+          description: 'Initial Description',
+        );
+        final cadence = ScheduleCadenceConfig(
+          seriesTitle: 'Jailer 2',
+          startLocal: DateTime(2026, 12, 2, 10, 0),
+        );
+
+        var states = <String, GeminiKeyState>{};
+        final settings = YouTubeAiSettings(
+          provider: YouTubeAiProvider.gemini,
+          apiKey: 'k1_quota',
+          apiKeys: const ['k1_quota', 'k2_second'],
+          baseUrl: 'http://127.0.0.1:${srv.port}',
+        );
+
+        final res1 = await svc.generateForClip(
+          geminiApiKey: 'k1_quota',
+          aiSettings: settings,
+          item: item,
+          cadence: cadence,
+          onKeyStatesUpdated: (next) => states = next,
+        );
+        expect(res1.source, equals('gemini'));
+        expect(res1.title, contains('AI Hook'));
+        expect(calls, equals(['k1_quota', 'k2_second']));
+        expect(states['k1_quota']?.status, equals(GeminiKeyStatus.exhausted));
+
+        // Now second key also expires -> fails over cleanly to offline fallback
+        k2Status = 403;
+        calls.clear();
+        final res2 = await svc.generateForClip(
+          geminiApiKey: 'k1_quota',
+          aiSettings: settings.copyWith(geminiKeyStates: states),
+          item: item,
+          cadence: cadence,
+          onKeyStatesUpdated: (next) => states = next,
+        );
+        expect(res2.source, equals('offline_fallback'));
+        expect(calls, equals(['k2_second'])); // k1_quota was skipped
+        expect(states['k2_second']?.status, equals(GeminiKeyStatus.expired));
+
+        // Third call while all keys blocked -> skips all HTTP requests
+        calls.clear();
+        final res3 = await svc.generateForClip(
+          geminiApiKey: 'k1_quota',
+          aiSettings: settings.copyWith(geminiKeyStates: states),
+          item: item,
+          cadence: cadence,
+        );
+        expect(res3.source, equals('offline_fallback'));
+        expect(calls, isEmpty);
+
+        // Store reset recovers keys
+        SharedPreferences.setMockInitialValues({});
+        const store = YouTubeCredentialsStore();
+        await store.saveAiSettings(settings.copyWith(geminiKeyStates: states));
+        var snap = await store.loadSnapshot();
+        expect(snap.aiSettings.availableKeys, isEmpty);
+        await store.resetGeminiKeyStates();
+        snap = await store.loadSnapshot();
+        expect(snap.aiSettings.availableKeys.length, equals(2));
+      },
+    );
+
+    testWidgets(
+      'YouTubeQueueItemCard displays exact millisecond length, >180s notice, and single-video title cleanly',
+      (tester) async {
+        expect(
+          YouTubePublishItem.formatDurationWithMs(179.083),
+          equals('02:59.083 (179.083s)'),
+        );
+        expect(
+          YouTubePublishItem.formatDurationWithMs(3661.5),
+          equals('01:01:01.500 (3661.500s)'),
+        );
+        expect(
+          YouTubePublishItem.formatDurationWithMs(0),
+          equals('Probing length...'),
+        );
+
+        final cadence = ScheduleCadenceConfig(
+          seriesTitle: 'FullVideo',
+          startLocal: DateTime(2026, 12, 2, 10, 0),
+        );
+        const overCapItem = YouTubePublishItem(
+          partIndex: 1,
+          totalParts: 1,
+          clipPath: '/tmp/full_video.mp4',
+          clipName: 'full_video.mp4',
+          durationSeconds: 180.083,
+          width: 1080,
+          height: 1920,
+          title: 'Standalone Full Upload',
+          description: 'Uploaded directly without splitting',
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: YouTubeQueueItemCard(
+                item: overCapItem,
+                cadence: cadence,
+                onToggle: (_) {},
+                onEdit: () {},
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Standalone Full Upload'), findsOneWidget);
+        expect(
+          find.text('Length: 03:00.083 (180.083s) • >180s uploads as Video'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test(
+      'YouTubePublishedLedger persists uploaded status across different folders and preserves fresh ms duration',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        const persistence = YouTubeQueuePersistence();
+        const ledger = YouTubePublishedLedger();
+        final cadence = ScheduleCadenceConfig(
+          seriesTitle: 'WebSeries',
+          startLocal: DateTime(2026, 12, 2, 10, 0),
+        );
+
+        const publishedClip = YouTubePublishItem(
+          partIndex: 1,
+          totalParts: 2,
+          clipPath: '/old/WebSeries_part_001.mp4',
+          clipName: 'WebSeries_part_001.mp4',
+          durationSeconds: 179.045,
+          selected: false,
+          status: YouTubeItemStatus.published,
+          title: 'Part 1',
+          description: 'Desc',
+          videoId: 'yt_vid_001',
+          studioUrl: 'https://studio.youtube.com/video/yt_vid_001/edit',
+          publishAtUtc: '2026-12-03T08:30:00Z',
+        );
+        await ledger.recordPublished(publishedClip, channelId: 'ch_123');
+
+        // Overwrite single-queue checkpoint with another unrelated project
+        await persistence.saveCheckpoint(
+          seriesTitle: 'OtherProject',
+          playlistId: '',
+          playlistUrl: '',
+          items: const [],
+          channelId: 'ch_123',
+        );
+
+        // Reload original folder with fresh millisecond clips
+        final reloaded = await persistence.prepareInitialQueue(
+          clips: [
+            ExportedClip(
+              path: 'content://saf/WebSeries_part_001.mp4',
+              fileName: 'WebSeries_part_001.mp4',
+              partIndex: 1,
+              totalParts: 2,
+              duration: const Duration(milliseconds: 179045),
+              sizeInBytes: 5000000,
+              createdAt: DateTime(2026, 12, 1),
+            ),
+            ExportedClip(
+              path: 'content://saf/WebSeries_part_002.mp4',
+              fileName: 'WebSeries_part_002.mp4',
+              partIndex: 2,
+              totalParts: 2,
+              duration: const Duration(milliseconds: 142310),
+              sizeInBytes: 4200000,
+              createdAt: DateTime(2026, 12, 1),
+            ),
+          ],
+          cadence: cadence,
+          playlistUrl: '',
+          channelId: 'ch_123',
+        );
+
+        expect(reloaded.items[0].status, equals(YouTubeItemStatus.published));
+        expect(reloaded.items[0].selected, isFalse);
+        expect(reloaded.items[0].videoId, equals('yt_vid_001'));
+        expect(reloaded.items[0].durationSeconds, closeTo(179.045, 0.0001));
+        expect(
+          reloaded.items[0].clipPath,
+          equals('content://saf/WebSeries_part_001.mp4'),
+        );
+
+        expect(reloaded.items[1].status, equals(YouTubeItemStatus.pending));
+        expect(reloaded.items[1].selected, isTrue);
+        expect(reloaded.items[1].durationSeconds, closeTo(142.310, 0.0001));
+      },
+    );
+
+    test(
+      'YouTubeClipSourceLoader.loadFromFolderOrUri loads all videos recursively without dropping duplicate indices',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('yt_folder_test_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final sub = Directory('${tmp.path}/Nested');
+        await sub.create(recursive: true);
+        final files = [
+          File('${tmp.path}/SeriesA_part_001.mp4'),
+          File('${tmp.path}/SeriesA_part_002.mp4'),
+          File('${sub.path}/SeriesB_part_001.mp4'),
+          File('${sub.path}/Standalone.mkv'),
+        ];
+        for (final f in files) {
+          await f.writeAsBytes(List<int>.filled(4096, 1));
+        }
+
+        const loader = YouTubeClipSourceLoader();
+        final loaded = await loader.loadFromFolderOrUri(tmp.path);
+        expect(loaded.clips.length, equals(4));
+        expect(
+          loaded.clips.map((c) => c.fileName).toSet(),
+          equals({
+            'SeriesA_part_001.mp4',
+            'SeriesB_part_001.mp4',
+            'SeriesA_part_002.mp4',
+            'Standalone.mkv',
+          }),
+        );
+      },
+    );
+
+    test(
+      'YouTubeBatchCoordinator invokes pre-upload Shorts safe-trim on 180s Shorts and deletes temp file',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('yt_safeshort_test_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final origFile = File('${tmp.path}/orig_180s.mp4');
+        await origFile.writeAsBytes(List<int>.filled(4096, 1));
+        final safeTempFile = File('${tmp.path}/safe_179s.mp4');
+        var uploadedLen = 0;
+
+        final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => srv.close(force: true));
+        srv.listen((req) async {
+          final bodyBytes = await req.fold<List<int>>(
+            <int>[],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          if (req.method == 'POST') {
+            req.response.statusCode = 200;
+            req.response.headers.set(
+              'location',
+              'http://127.0.0.1:${srv.port}/upload/session_1',
+            );
+          } else if (req.method == 'PUT') {
+            uploadedLen += bodyBytes.length;
+            req.response.statusCode = 200;
+            req.response.write(jsonEncode({'id': 'vid_short_179'}));
+          } else {
+            req.response.statusCode = 404;
+          }
+          await req.response.close();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final store = YouTubeCredentialsStore(overrideDirectory: tmp);
+        await store.saveTokens(
+          YouTubeTokenRecord(
+            clientId: 'cid',
+            accessToken: 'tok_valid',
+            refreshToken: 'rtok',
+            expiresAtEpochSec:
+                DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+          ),
+        );
+
+        String? preparedForPath;
+        final fakeProc = FakeVideoProcessor()
+          ..onPrepareShortsSafeClip = (srcPath) async {
+            preparedForPath = srcPath;
+            await safeTempFile.writeAsBytes(List<int>.filled(2048, 7));
+            return safeTempFile.path;
+          };
+
+        final base = 'http://127.0.0.1:${srv.port}';
+        final coordinator = YouTubeBatchCoordinator(
+          geminiService: GeminiMetadataService(videoProcessor: fakeProc),
+          oauthService: YouTubeOAuthService(store: store),
+          uploadService: YouTubeUploadService(
+            apiBaseUrl: base,
+            uploadUrl: '$base/upload/youtube/v3/videos',
+          ),
+        );
+
+        final res = await coordinator.publishBatch(
+          items: [
+            YouTubePublishItem(
+              partIndex: 1,
+              totalParts: 1,
+              clipPath: origFile.path,
+              clipName: 'orig_180s.mp4',
+              durationSeconds: 180.0,
+              width: 1080,
+              height: 1920,
+              title: 'Three Min Short #Shorts',
+              description: 'Desc',
+            ),
+          ],
+          cadence: ScheduleCadenceConfig(
+            seriesTitle: 'Demo',
+            publishMode: YouTubePublishMode.publicNow,
+            autoCreatePlaylist: false,
+            startLocal: DateTime(2026, 12, 2, 10, 0),
+          ),
+          playlistId: '',
+          playlistUrl: '',
+          startFromPos: 0,
+          onPlaylistReady: (_, __) async {},
+          onItemUpdated: (_, __) async {},
+          onUploadProgress: (_, __) {},
+        );
+
+        expect(res.completedAll, isTrue);
+        expect(preparedForPath, equals(origFile.path));
+        expect(uploadedLen, equals(2048));
+        expect(await safeTempFile.exists(), isFalse);
+      },
+    );
+
+    test(
+      'Anti-copyright guard excludes movie, actor & filename names from AI, fallbacks, queues, playlists, and uploads',
+      () async {
+        // 1) Sanitizer + Normalizer scrub source & AI-detected film/actor names cleanly
+        final norm = YouTubeMetadataNormalizer.normalize(
+          rawTitle:
+              'Part 1: Jailer 2 (2026) - Part 1: The Revenge Begins! #Shorts',
+          rawDescription:
+              'Watch Jailer 2 (2026) full movie scene starring Rajinikanth! #Jailer22026 #Shorts',
+          rawTags: const [
+            'jailer 2',
+            'jailer 2 2026',
+            'rajinikanth',
+            'full movie',
+            'plot twist',
+            'action',
+          ],
+          categoryId: '24',
+          seriesTitle: 'Jailer_2__2026',
+          partIndex: 1,
+          totalParts: 5,
+          sourceNames: const ['Jailer_2__2026_part_001_1796111671.mp4'],
+          blockedTerms: const ['Rajinikanth'],
+        );
+        expect(norm.title.toLowerCase(), isNot(contains('jailer')));
+        expect(norm.title, equals('Part 1: The Revenge Begins! #Shorts'));
+        expect(norm.description.toLowerCase(), isNot(contains('jailer')));
+        expect(norm.description.toLowerCase(), isNot(contains('rajinikanth')));
+        expect(norm.description.toLowerCase(), isNot(contains('full movie')));
+        expect(norm.tags.join(',').toLowerCase(), isNot(contains('jailer')));
+        expect(
+          norm.tags.join(',').toLowerCase(),
+          isNot(contains('rajinikanth')),
+        );
+        expect(norm.tags, containsAll(['plot twist', 'action', 'shorts']));
+
+        // 2) Title containing ONLY movie name falls back to curiosity hook without movie name
+        final onlyMovieTitle = YouTubeMetadataNormalizer.normalize(
+          rawTitle: 'Pushpa 2 The Rule (2024) #Shorts',
+          rawDescription: 'Pushpa 2 The Rule #Pushpa2',
+          rawTags: const ['pushpa 2', 'allu arjun'],
+          categoryId: '24',
+          seriesTitle: 'Pushpa_2_The_Rule_2024',
+          partIndex: 2,
+          totalParts: 4,
+          sourceNames: const ['Pushpa_2_The_Rule_2024_part_002.mp4'],
+          blockedTerms: const ['Allu Arjun'],
+        );
+        expect(onlyMovieTitle.title.toLowerCase(), isNot(contains('pushpa')));
+        expect(onlyMovieTitle.title, contains('Wait For That Twist'));
+        expect(
+          onlyMovieTitle.description.toLowerCase(),
+          isNot(contains('pushpa')),
+        );
+        expect(
+          onlyMovieTitle.tags.join(',').toLowerCase(),
+          isNot(contains('pushpa')),
+        );
+
+        // 3) Offline fallback & playlist builder never embed blocked movie titles by default
+        final offline = YouTubeMetadataNormalizer.buildOfflineFallback(
+          seriesTitle: 'Jailer_2__2026',
+          partIndex: 1,
+          totalParts: 6,
+          niche: 'Action',
+          language: 'en',
+          sourceNames: const ['Jailer_2__2026'],
+        );
+        expect(offline.title.toLowerCase(), isNot(contains('jailer')));
+        expect(offline.description.toLowerCase(), isNot(contains('jailer')));
+        expect(offline.tags.join(',').toLowerCase(), isNot(contains('jailer')));
+        expect(
+          YouTubeMetadataHooks.deriveSafePlaylistTitle(
+            seriesTitle: 'Jailer 2 (2026)',
+            niche: 'Action',
+          ).toLowerCase(),
+          isNot(contains('jailer')),
+        );
+
+        // 4) Queue persistence keeps sourceTitle locally while shielding seriesTitle & items
+        SharedPreferences.setMockInitialValues({});
+        const persistence = YouTubeQueuePersistence();
+        final prep = await persistence.prepareInitialQueue(
+          clips: [
+            ExportedClip(
+              path: '/tmp/Jailer_2__2026_part_001.mp4',
+              fileName: 'Jailer_2__2026_part_001.mp4',
+              partIndex: 1,
+              totalParts: 2,
+              duration: const Duration(seconds: 60),
+              sizeInBytes: 500000,
+              createdAt: DateTime(2026, 12, 1),
+            ),
+          ],
+          cadence: ScheduleCadenceConfig(
+            startLocal: DateTime(2026, 12, 2, 10, 0),
+          ),
+          playlistUrl: '',
+          seriesBaseName: 'Jailer_2__2026',
+        );
+        expect(prep.sourceTitle, equals('Jailer_2__2026'));
+        expect(prep.seriesTitle, isEmpty);
+        expect(prep.items.first.title.toLowerCase(), isNot(contains('jailer')));
+        expect(
+          prep.items.first.tags.join(',').toLowerCase(),
+          isNot(contains('jailer')),
+        );
+
+        // 5) Gemini service enforces NO-MOVIE-NAME rule in prompt & scrubs detectedMediaNames
+        String capturedPrompt = '';
+        final mockGemini =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        mockGemini.listen((req) async {
+          final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+          final contents = body['contents'] as List;
+          final parts = (contents.first as Map)['parts'] as List;
+          capturedPrompt = (parts.last as Map)['text'] as String;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {
+                        'text': jsonEncode({
+                          'title': 'Jailer 2 (2026) — He Never Blinked!',
+                          'description':
+                              'Rajinikanth enters the room in Jailer 2. #Jailer2',
+                          'tags': [
+                            'jailer 2',
+                            'rajinikanth',
+                            'suspense',
+                            'trending',
+                          ],
+                          'categoryId': '24',
+                          'defaultLanguage': 'en',
+                          'defaultAudioLanguage': 'ta',
+                          'pinnedComment': 'Crazy scene in Jailer 2?',
+                          'containsSyntheticMedia': false,
+                          'detectedMediaNames': ['Jailer 2', 'Rajinikanth'],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+          await req.response.close();
+        });
+        try {
+          final svc = GeminiMetadataService(
+            videoProcessor: FakeVideoProcessor(),
+            geminiBaseUrl: 'http://127.0.0.1:${mockGemini.port}',
+          );
+          final aiRes = await svc.generateForClip(
+            geminiApiKey: 'test_key',
+            item: prep.items.first,
+            cadence: ScheduleCadenceConfig(
+              startLocal: DateTime(2026, 12, 2, 10, 0),
+              seriesTitle: '',
+            ),
+          );
+          expect(capturedPrompt, contains('NO-MOVIE-NAME'));
+          expect(capturedPrompt.toLowerCase(), isNot(contains('jailer')));
+          expect(aiRes.title, equals('He Never Blinked! #Shorts'));
+          expect(aiRes.description.toLowerCase(), isNot(contains('jailer')));
+          expect(
+            aiRes.description.toLowerCase(),
+            isNot(contains('rajinikanth')),
+          );
+          expect(aiRes.pinnedComment.toLowerCase(), isNot(contains('jailer')));
+          expect(aiRes.tags.join(',').toLowerCase(), isNot(contains('jailer')));
+          expect(
+            aiRes.tags.join(',').toLowerCase(),
+            isNot(contains('rajinikanth')),
+          );
+          expect(aiRes.tags, containsAll(['suspense', 'trending', 'shorts']));
+
+          // 6) Final upload payload builder also scrubs any leaked movie name
+          final leakedItem = prep.items.first.copyWith(
+            title: 'Jailer 2 Final Climax #Shorts',
+            description: 'From Jailer 2 (2026) starring Rajinikanth',
+            tags: const ['jailer 2', 'rajinikanth', 'plot twist'],
+            blockedTerms: aiRes.detectedMediaNames,
+          );
+          final payload = YouTubePublishPayloadBuilder.buildVideoInsertPayload(
+            item: leakedItem,
+            cadence: ScheduleCadenceConfig(
+              startLocal: DateTime(2026, 12, 2, 10, 0),
+            ),
+          );
+          final snip = payload.resourceBody['snippet'] as Map<String, Object?>;
+          expect(
+            (snip['title'] as String).toLowerCase(),
+            isNot(contains('jailer')),
+          );
+          expect(
+            (snip['description'] as String).toLowerCase(),
+            isNot(contains('rajinikanth')),
+          );
+          expect(
+            (snip['tags'] as List).join(',').toLowerCase(),
+            isNot(contains('jailer')),
+          );
+        } finally {
+          await mockGemini.close(force: true);
+        }
+      },
+    );
+
+    testWidgets(
+      'YouTubePublishScreen shows copyright-safe Block Movie & Show Names switch enabled by default',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: YouTubePublishScreen(
+                initialClips: [
+                  ExportedClip(
+                    path: '/tmp/Jailer_2__2026_part_001.mp4',
+                    fileName: 'Jailer_2__2026_part_001.mp4',
+                    partIndex: 1,
+                    totalParts: 1,
+                    duration: const Duration(seconds: 60),
+                    sizeInBytes: 1024,
+                    createdAt: DateTime(2026, 12, 1),
+                  ),
+                ],
+                seriesBaseName: 'Jailer_2__2026',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final mainScroll = find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('Block Movie & Show Names'),
+          200,
+          scrollable: mainScroll,
+        );
+        expect(find.text('Block Movie & Show Names'), findsOneWidget);
+        expect(find.text('Safe Story Topic (No Movie Names)'), findsOneWidget);
+        expect(find.text('Jailer_2__2026'), findsNothing);
       },
     );
   });

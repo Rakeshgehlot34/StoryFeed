@@ -25,7 +25,7 @@ class BackgroundValidator {
               actionLabel: 'Pick Image',
             ),
           );
-        } else {
+        } else if (!imagePath.startsWith('content://')) {
           final file = File(imagePath);
           if (!file.existsSync()) {
             issues.add(

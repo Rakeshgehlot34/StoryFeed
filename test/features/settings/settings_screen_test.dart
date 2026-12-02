@@ -117,4 +117,19 @@ void main() {
       DuplicateHandling.autoSuffix.name,
     );
   });
+
+  testWidgets(
+    'SettingsScreen surfaces YouTube Channel OAuth and Gemini API Keys tiles',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: SettingsScreen())),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('YOUTUBE STUDIO & GEMINI AI'), findsOneWidget);
+      expect(find.text('YouTube Channel OAuth Account'), findsOneWidget);
+      expect(find.text('Gemini API Keys & AI Engine'), findsOneWidget);
+    },
+  );
 }

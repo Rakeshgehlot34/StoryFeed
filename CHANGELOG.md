@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed & Changed
+- **Mobile Splitting Pipeline Parity with Web Tester:**
+  - Fixed critical FFmpeg argument ordering bug in `SplitCommandBuilder` (`ffmpeg_video_processor.dart`) where `-t <duration>` previously preceded `FilterGraphBuilder.additionalInputArgs` (`-i overlay.png` and `-loop 1 -i bg.png`), ensuring `-t` is strictly placed **after** all `-i` inputs alongside `-max_muxing_queue_size 1024`.
+  - Fixed fractional rotation metadata parsing (`double.tryParse(...)?.round()`) in `FFmpegVideoProcessor.getMetadata`, responsive overlay scaling (`scaleFactor = (width / 1080.0).clamp(0.5, 3.0)`), and deterministic `ui.Image`/`ui.Picture` disposal in `OverlayRenderer`.
+  - Removed all split-first / two-stage / `Fast` stream-copy split options from Mobile (`SplitMode.precise` default, removed `ModeSelector` from `SplitConfigScreen`, removed `WorkflowChoiceDialog` from `PlanReviewScreen`, removed single-pass `-f segment` split path and Stage-2 conversion upsell banners from `ResultsScreen`, and fixed `SectionMessagesPanel` `Material` ink-splash wrapping).
+
 ### Added
 - **Section Overlays & Dual Safe-Zone Badges (Web & Mobile):**
   - Independent add/deny toggles for middle-parts messages (`To Be Continued...` on Parts `1..N-1`) and final-part messages (`The End` on Part `N`) with `Show Both (Top + Bottom)` vs `Replace Part Label` mode and dual-pill transparent PNG compositing in `OverlayRenderer` and Web `create_text_overlay_png`.

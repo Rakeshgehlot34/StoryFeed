@@ -104,6 +104,10 @@ abstract class VideoProcessor {
     DuplicateHandling duplicateHandling = DuplicateHandling.overwrite,
   });
 
+  /// Trims ~1s tail via fast stream copy when a 3-min Short has raw track
+  /// duration > 179.4s so YouTube never classifies it as a 3:01 standard video.
+  Future<String?> prepareShortsSafeClip(String inputPath);
+
   /// Aborts an active split/encode job and cleans up partial files.
   Future<void> cancel();
 

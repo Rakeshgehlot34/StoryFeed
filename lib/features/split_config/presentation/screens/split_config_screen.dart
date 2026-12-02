@@ -17,7 +17,6 @@ import '../controllers/split_config_controller.dart';
 import '../widgets/background_selector.dart';
 import '../widgets/canvas_selector.dart';
 import '../widgets/custom_duration_input.dart';
-import '../widgets/mode_selector.dart';
 import '../widgets/overlay_settings_card.dart';
 import '../widgets/preset_chips.dart';
 import '../widgets/split_summary_card.dart';
@@ -312,24 +311,13 @@ class _SplitConfigScreenState extends ConsumerState<SplitConfigScreen> {
           const SizedBox(height: 20),
           _buildSectionHeader(
             context,
-            title: '6. Processing Mode',
-            icon: Icons.tune_rounded,
-          ),
-          const SizedBox(height: 8),
-          ModeSelector(
-            selectedMode: splitConfig.mode,
-            isReencodeForced: splitConfig.requiresReencode,
-            onModeChanged: splitController.setMode,
-          ),
-          const SizedBox(height: 20),
-          _buildSectionHeader(
-            context,
-            title: '7. Clip Naming & Prefix',
+            title: '6. Clip Naming & Prefix',
             icon: Icons.drive_file_rename_outline,
           ),
           const SizedBox(height: 8),
           _buildNamingCard(
             context,
+            video.path,
             splitConfig.customBaseName ?? video.baseName,
             splitConfig.singlePartFileNameMode,
             splitController.setCustomBaseName,
@@ -338,7 +326,7 @@ class _SplitConfigScreenState extends ConsumerState<SplitConfigScreen> {
           const SizedBox(height: 20),
           _buildSectionHeader(
             context,
-            title: '8. Output Destination',
+            title: '7. Output Destination',
             icon: Icons.folder_open_rounded,
           ),
           const SizedBox(height: 8),
@@ -476,6 +464,7 @@ class _SplitConfigScreenState extends ConsumerState<SplitConfigScreen> {
 
   Widget _buildNamingCard(
     BuildContext context,
+    String videoPath,
     String currentBaseName,
     SinglePartFileNameMode singlePartFileNameMode,
     ValueChanged<String> onChanged,
@@ -498,6 +487,7 @@ class _SplitConfigScreenState extends ConsumerState<SplitConfigScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextFormField(
+              key: ValueKey('base_name_$videoPath'),
               initialValue: currentBaseName,
               decoration: const InputDecoration(
                 labelText: 'File Name Starting Prefix',

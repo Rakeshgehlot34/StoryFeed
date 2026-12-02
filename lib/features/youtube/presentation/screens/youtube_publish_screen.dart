@@ -5,9 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../shared/services/app_messenger.dart';
-import '../../../../shared/widgets/empty_state.dart';
 import '../../../../shared/widgets/info_banner.dart';
-import '../../../../shared/widgets/primary_button.dart';
 import '../../../output/domain/models/exported_clip.dart';
 import '../../../output/presentation/controllers/output_controller.dart';
 import '../../../plan_review/presentation/controllers/plan_controller.dart';
@@ -16,21 +14,23 @@ import '../controllers/youtube_publish_controller.dart';
 import '../controllers/youtube_publish_state.dart';
 import '../widgets/youtube_ai_config_card.dart';
 import '../widgets/youtube_edit_item_dialog.dart';
-import '../widgets/youtube_queue_item_card.dart';
+import '../widgets/youtube_queue_panel.dart';
 import '../widgets/youtube_recovery_dialog.dart';
 import '../widgets/youtube_schedule_card.dart';
 import '../widgets/youtube_setup_card.dart';
 
-/// Responsive screen for generating AI metadata, configuring YouTube Studio
-/// options, and publishing/scheduling clips sequentially across phones & tablets.
+/// Responsive screen for configuring YouTube OAuth + multi-key Gemini AI, picking
+/// folders/videos, scheduling Shorts/videos, and streaming sequential uploads.
 class YouTubePublishScreen extends ConsumerStatefulWidget {
   final List<ExportedClip> initialClips;
   final String? seriesBaseName;
+  final bool directUpload;
 
   const YouTubePublishScreen({
     super.key,
     this.initialClips = const [],
     this.seriesBaseName,
+    this.directUpload = false,
   });
 
   @override
@@ -43,17 +43,27 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final clips = widget.initialClips.isNotEmpty
-          ? widget.initialClips
-          : (ref.read(exportedClipsProvider).valueOrNull ?? const []);
-      if (clips.isNotEmpty) {
+      if (widget.initialClips.isNotEmpty) {
         final plan = ref.read(planReviewControllerProvider);
         unawaited(
           ref.read(youtubePublishControllerProvider.notifier).loadClipsQueue(
-                clips,
+                widget.initialClips,
                 seriesBaseName: widget.seriesBaseName ?? plan?.baseName,
               ),
         );
+      } else if (!widget.directUpload) {
+        final existing =
+            ref.read(exportedClipsProvider).valueOrNull ?? const [];
+        final st = ref.read(youtubePublishControllerProvider);
+        if (existing.isNotEmpty && st.items.isEmpty) {
+          final plan = ref.read(planReviewControllerProvider);
+          unawaited(
+            ref.read(youtubePublishControllerProvider.notifier).loadClipsQueue(
+                  existing,
+                  seriesBaseName: plan?.baseName,
+                ),
+          );
+        }
       }
     });
   }
@@ -92,17 +102,10 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('YouTube & AI Publish')),
       body: SafeArea(
-        child: st.items.isEmpty
-            ? const EmptyState(
-                icon: Icons.video_library_outlined,
-                title: 'No Exported Clips Yet',
-                message:
-                    'Export or select clips first to generate AI metadata & publish to YouTube Studio.',
-              )
-            : LayoutBuilder(
-                builder: (ctx, constraints) =>
-                    _buildResponsiveBody(ctx, constraints.maxWidth, st, ctrl),
-              ),
+        child: LayoutBuilder(
+          builder: (ctx, constraints) =>
+              _buildResponsiveBody(ctx, constraints.maxWidth, st, ctrl),
+        ),
       ),
     );
   }
@@ -113,6 +116,11 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
     YouTubePublishState st,
     YouTubePublishController ctrl,
   ) {
+    final queuePanel = YouTubeQueuePanel(
+      st: st,
+      ctrl: ctrl,
+      onEditItem: (item) => _openEditDialog(context, item, st.cadence, ctrl),
+    );
     if (width >= 840) {
       return Padding(
         padding: const EdgeInsets.all(AppTokens.spaceMd),
@@ -124,9 +132,7 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
               child: ListView(children: _buildConfigCards(context, st, ctrl)),
             ),
             const SizedBox(width: AppTokens.spaceMd),
-            Expanded(
-              child: ListView(children: _buildQueueSection(context, st, ctrl)),
-            ),
+            Expanded(child: ListView(children: [queuePanel])),
           ],
         ),
       );
@@ -138,7 +144,7 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
       children: [
         ..._buildConfigCards(context, st, ctrl),
         const SizedBox(height: AppTokens.spaceMd),
-        ..._buildQueueSection(context, st, ctrl),
+        queuePanel,
       ],
     );
     if (width >= 600) {
@@ -173,18 +179,21 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
         aiTestResult: st.aiTestResult,
         onSaveAi: ctrl.saveAiSettings,
         onTestAi: ctrl.testAiConnection,
+        onResetKeyStates: ctrl.resetGeminiKeyStates,
       ),
-      const SizedBox(height: AppTokens.spaceSm),
-      YouTubeScheduleCard(
-        cadence: st.cadence,
-        isGeneratingAi: st.isGeneratingAi,
-        onCadenceChanged: ctrl.updateCadence,
-        onGenerateAiAll: ctrl.generateAllAiMetadata,
-        onApplySchedule: ctrl.recalculateSchedule,
-      ),
+      if (st.items.isNotEmpty) ...[
+        const SizedBox(height: AppTokens.spaceSm),
+        YouTubeScheduleCard(
+          cadence: st.cadence,
+          isGeneratingAi: st.isGeneratingAi,
+          onCadenceChanged: ctrl.updateCadence,
+          onGenerateAiAll: ctrl.generateAllAiMetadata,
+          onApplySchedule: ctrl.recalculateSchedule,
+        ),
+      ],
       if (st.isUploading) ...[
         const SizedBox(height: AppTokens.spaceSm),
-        _buildUploadProgressCard(context, st),
+        _buildUploadProgressCard(context, st, ctrl),
       ],
       if (st.playlistUrl.isNotEmpty) ...[
         const SizedBox(height: AppTokens.spaceSm),
@@ -196,50 +205,10 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
     ];
   }
 
-  List<Widget> _buildQueueSection(
-    BuildContext context,
-    YouTubePublishState st,
-    YouTubePublishController ctrl,
-  ) {
-    return [
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AppTokens.spaceSm,
-        runSpacing: AppTokens.spaceXs,
-        children: [
-          Text(
-            'Publish Queue (${st.items.length} clips • ${st.publishedCount} scheduled)',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          TextButton(
-            onPressed: ctrl.selectPendingOnly,
-            child: const Text('Select Remaining'),
-          ),
-        ],
-      ),
-      ...st.items.map(
-        (item) => YouTubeQueueItemCard(
-          item: item,
-          cadence: st.cadence,
-          onToggle: (sel) => ctrl.toggleSelection(item.partIndex, sel),
-          onEdit: () => _openEditDialog(context, item, st.cadence, ctrl),
-        ),
-      ),
-      const SizedBox(height: AppTokens.spaceMd),
-      PrimaryButton(
-        label: 'Upload & Publish Selected One-by-One',
-        icon: Icons.rocket_launch_outlined,
-        isLoading: st.isUploading,
-        onPressed: st.isUploading ? null : () => ctrl.startUploadQueue(),
-      ),
-      const SizedBox(height: AppTokens.spaceLg),
-    ];
-  }
-
   Widget _buildUploadProgressCard(
     BuildContext context,
     YouTubePublishState st,
+    YouTubePublishController ctrl,
   ) {
     final pct = (st.activeUploadProgress * 100).round();
     return Card(
@@ -248,9 +217,20 @@ class _YouTubePublishScreenState extends ConsumerState<YouTubePublishScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Uploading Part ${st.activeUploadPartIndex ?? ''} ($pct%)...',
-              style: Theme.of(context).textTheme.titleSmall,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Uploading Part ${st.activeUploadPartIndex ?? ''} ($pct%)...',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: st.pauseRequested ? null : ctrl.pauseUploadQueue,
+                  icon: const Icon(Icons.pause_rounded, size: 18),
+                  label: Text(st.pauseRequested ? 'Pausing...' : 'Pause'),
+                ),
+              ],
             ),
             const SizedBox(height: AppTokens.spaceXs),
             LinearProgressIndicator(value: st.activeUploadProgress),

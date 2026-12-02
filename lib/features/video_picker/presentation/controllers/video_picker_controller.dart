@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/logger/app_logger.dart';
 import '../../../processing/presentation/controllers/processing_controller.dart';
+import '../../../split_config/presentation/controllers/split_config_controller.dart';
 import '../../data/video_picker_repository.dart';
 import '../../domain/models/picked_video.dart';
 
@@ -26,6 +27,9 @@ class VideoPickerController extends AsyncNotifier<PickedVideo?> {
     try {
       final repo = ref.read(videoPickerRepositoryProvider);
       final video = await repo.pickVideoFromGallery();
+      if (video != null) {
+        ref.read(splitConfigControllerProvider.notifier).resetForNewVideo();
+      }
       state = AsyncData(video);
     } catch (e, st) {
       AppLogger.error('Error in pickFromGallery', error: e, stackTrace: st);
@@ -38,6 +42,9 @@ class VideoPickerController extends AsyncNotifier<PickedVideo?> {
     try {
       final repo = ref.read(videoPickerRepositoryProvider);
       final video = await repo.pickVideoFromFileSystem();
+      if (video != null) {
+        ref.read(splitConfigControllerProvider.notifier).resetForNewVideo();
+      }
       state = AsyncData(video);
     } catch (e, st) {
       AppLogger.error('Error in pickFromFile', error: e, stackTrace: st);

@@ -83,3 +83,56 @@ class YouTubeScheduleTimingRow extends StatelessWidget {
     );
   }
 }
+
+/// Chip group selecting publishing visibility or scheduled cadence mode.
+class YouTubePublishModeChips extends StatelessWidget {
+  final ScheduleCadenceConfig cadence;
+  final ValueChanged<ScheduleCadenceConfig> onCadenceChanged;
+
+  const YouTubePublishModeChips({
+    super.key,
+    required this.cadence,
+    required this.onCadenceChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const orderedModes = [
+      YouTubePublishMode.dailySlots,
+      YouTubePublishMode.interval,
+      YouTubePublishMode.publicNow,
+      YouTubePublishMode.unlistedNow,
+      YouTubePublishMode.privateDraft,
+    ];
+    final tzName = DateTime.now().timeZoneName;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppTokens.spaceSm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Publish Visibility & Schedule',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            Text('($tzName)', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+        const SizedBox(height: AppTokens.spaceXs),
+        Wrap(
+          spacing: AppTokens.spaceXs,
+          runSpacing: AppTokens.spaceXs,
+          children: orderedModes.map((m) {
+            return ChoiceChip(
+              label: Text(m.label),
+              selected: cadence.publishMode == m,
+              onSelected: (_) =>
+                  onCadenceChanged(cadence.copyWith(publishMode: m)),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+}

@@ -1,5 +1,7 @@
+import 'gemini_key_state.dart';
 import 'youtube_publish_enums.dart';
 
+export 'gemini_key_state.dart';
 export 'youtube_item_patch.dart';
 export 'youtube_publish_enums.dart';
 export 'youtube_publish_item.dart';
@@ -39,6 +41,7 @@ class YouTubeMetadataResult {
   final String defaultLanguage;
   final String defaultAudioLanguage;
   final String pinnedComment;
+  final List<String> detectedMediaNames;
   final bool containsSyntheticMedia;
   final bool isShort;
   final String source;
@@ -52,6 +55,7 @@ class YouTubeMetadataResult {
     this.defaultLanguage = '',
     this.defaultAudioLanguage = '',
     this.pinnedComment = '',
+    this.detectedMediaNames = const [],
     this.containsSyntheticMedia = false,
     this.isShort = true,
     required this.source,
@@ -59,10 +63,31 @@ class YouTubeMetadataResult {
   });
 }
 
+/// Formats seconds cleanly to `MM:SS.mmm (XXX.XXXs)` for UI & logs.
+String formatYouTubeDurationWithMs(double seconds) {
+  if (seconds <= 0.0 || !seconds.isFinite) return 'Probing length...';
+  final totalMs = (seconds * 1000).round();
+  final hours = totalMs ~/ 3600000;
+  final mins = (totalMs % 3600000) ~/ 60000;
+  final secs = (totalMs % 60000) ~/ 1000;
+  final ms = totalMs % 1000;
+  final mm = mins.toString().padLeft(2, '0');
+  final ss = secs.toString().padLeft(2, '0');
+  final mmm = ms.toString().padLeft(3, '0');
+  final exactSec = seconds.toStringAsFixed(3);
+  if (hours > 0) {
+    final hh = hours.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss.$mmm (${exactSec}s)';
+  }
+  return '$mm:$ss.$mmm (${exactSec}s)';
+}
+
 /// Standalone AI engine configuration decoupled from the YouTube Google OAuth account.
 class YouTubeAiSettings {
   final YouTubeAiProvider provider;
   final String apiKey;
+  final List<String> apiKeys;
+  final Map<String, GeminiKeyState> geminiKeyStates;
   final String baseUrl;
   final String model;
   final String accountLabel;
@@ -70,6 +95,8 @@ class YouTubeAiSettings {
   const YouTubeAiSettings({
     this.provider = YouTubeAiProvider.gemini,
     this.apiKey = '',
+    this.apiKeys = const [],
+    this.geminiKeyStates = const {},
     this.baseUrl = '',
     this.model = '',
     this.accountLabel = '',
@@ -81,11 +108,34 @@ class YouTubeAiSettings {
   String get effectiveModel =>
       model.trim().isNotEmpty ? model.trim() : provider.defaultModel;
 
-  bool get isReady => !provider.requiresKey || apiKey.trim().isNotEmpty;
+  /// All distinct keys configured for the current provider (multi-key aware for Gemini).
+  List<String> get configuredKeys => provider == YouTubeAiProvider.gemini
+      ? GeminiKeyPoolHelper.mergeKeys(apiKeys, apiKey)
+      : (apiKey.trim().isNotEmpty ? [apiKey.trim()] : const []);
+
+  /// Keys not currently blocked due to expiry or quota exhaustion.
+  List<String> get availableKeys => [
+        for (final key in configuredKeys)
+          if (geminiKeyStates[key]?.isBlocked != true) key,
+      ];
+
+  String get effectivePrimaryKey {
+    final avail = availableKeys;
+    if (avail.isNotEmpty) return avail.first;
+    final all = configuredKeys;
+    return all.isNotEmpty ? all.first : '';
+  }
+
+  bool get hasBlockedKeys =>
+      configuredKeys.any((k) => geminiKeyStates[k]?.isBlocked == true);
+
+  bool get isReady => !provider.requiresKey || configuredKeys.isNotEmpty;
 
   YouTubeAiSettings copyWith({
     YouTubeAiProvider? provider,
     String? apiKey,
+    List<String>? apiKeys,
+    Map<String, GeminiKeyState>? geminiKeyStates,
     String? baseUrl,
     String? model,
     String? accountLabel,
@@ -93,6 +143,8 @@ class YouTubeAiSettings {
     return YouTubeAiSettings(
       provider: provider ?? this.provider,
       apiKey: apiKey ?? this.apiKey,
+      apiKeys: apiKeys ?? this.apiKeys,
+      geminiKeyStates: geminiKeyStates ?? this.geminiKeyStates,
       baseUrl: baseUrl ?? this.baseUrl,
       model: model ?? this.model,
       accountLabel: accountLabel ?? this.accountLabel,
@@ -124,6 +176,7 @@ class ScheduleCadenceConfig {
   final bool notifySubscribers;
   final YouTubeLicenseType licenseType;
   final String recordingDate;
+  final bool excludeMovieNames;
 
   const ScheduleCadenceConfig({
     this.publishMode = YouTubePublishMode.dailySlots,
@@ -148,6 +201,7 @@ class ScheduleCadenceConfig {
     this.notifySubscribers = true,
     this.licenseType = YouTubeLicenseType.youtube,
     this.recordingDate = '',
+    this.excludeMovieNames = true,
   });
 
   ScheduleCadenceConfig copyWith({
@@ -173,6 +227,7 @@ class ScheduleCadenceConfig {
     bool? notifySubscribers,
     YouTubeLicenseType? licenseType,
     String? recordingDate,
+    bool? excludeMovieNames,
   }) {
     return ScheduleCadenceConfig(
       publishMode: publishMode ?? this.publishMode,
@@ -198,6 +253,7 @@ class ScheduleCadenceConfig {
       notifySubscribers: notifySubscribers ?? this.notifySubscribers,
       licenseType: licenseType ?? this.licenseType,
       recordingDate: recordingDate ?? this.recordingDate,
+      excludeMovieNames: excludeMovieNames ?? this.excludeMovieNames,
     );
   }
 }

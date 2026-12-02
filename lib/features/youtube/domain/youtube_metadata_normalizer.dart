@@ -1,4 +1,6 @@
 import 'models/youtube_publish_models.dart';
+import 'youtube_metadata_hooks.dart';
+import 'youtube_metadata_sanitizer.dart';
 
 /// Pure normalizer enforcing official YouTube Studio & Data API v3 metadata constraints.
 class YouTubeMetadataNormalizer {
@@ -8,38 +10,8 @@ class YouTubeMetadataNormalizer {
   static const int maxDescriptionChars = 5000;
   static const int maxTagsTotalChars = 500;
 
-  static const Map<String, String> categories = {
-    '24': 'Entertainment',
-    '1': 'Film & Animation',
-    '22': 'People & Blogs',
-    '27': 'Education',
-    '20': 'Gaming',
-    '28': 'Science & Tech',
-    '23': 'Comedy',
-    '10': 'Music',
-    '17': 'Sports',
-    '26': 'Howto & Style',
-    '25': 'News & Politics',
-    '2': 'Autos & Vehicles',
-    '15': 'Pets & Animals',
-    '19': 'Travel & Events',
-  };
-
-  static const Map<String, String> languages = {
-    '': 'Auto / Channel Default',
-    'en': 'English (en)',
-    'hi': 'Hindi (hi)',
-    'ta': 'Tamil (ta)',
-    'te': 'Telugu (te)',
-    'ml': 'Malayalam (ml)',
-    'kn': 'Kannada (kn)',
-    'es': 'Spanish (es)',
-    'pt': 'Portuguese (pt)',
-    'fr': 'French (fr)',
-    'de': 'German (de)',
-    'ar': 'Arabic (ar)',
-    'ja': 'Japanese (ja)',
-  };
+  static const Map<String, String> categories = kYouTubeCategories;
+  static const Map<String, String> languages = kYouTubeLanguages;
 
   /// Determines whether a clip qualifies for YouTube Shorts optimization.
   static bool resolveIsShort(
@@ -86,16 +58,35 @@ class YouTubeMetadataNormalizer {
     bool containsSyntheticMedia = false,
     String source = 'gemini',
     String? note,
+    bool excludeMovieNames = true,
+    Iterable<String> sourceNames = const [],
+    Iterable<String> blockedTerms = const [],
+    String niche = 'Entertainment',
   }) {
-    final cleanSeries =
-        seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim().isEmpty
-            ? 'Video'
-            : seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim();
+    final blocked = excludeMovieNames
+        ? YouTubeMetadataSanitizer.collectBlockedTerms(
+            sourceNames: sourceNames,
+            explicitBlockedTerms: blockedTerms,
+          )
+        : const <String>[];
+    final cleanSeries = YouTubeMetadataHooks.safeTopicLabel(
+      seriesTitle,
+      niche: niche,
+      sourceNames: sourceNames,
+      blockedTerms: blockedTerms,
+      excludeMovieNames: excludeMovieNames,
+    );
 
-    var title = rawTitle.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (title.isEmpty) {
+    final preTitle = excludeMovieNames
+        ? YouTubeMetadataSanitizer.scrubText(rawTitle, blocked)
+        : rawTitle;
+    var title = preTitle.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (YouTubeMetadataSanitizer.stripHashtags(title).isEmpty) {
       final partTag = totalParts > 1 ? ' | Part $partIndex/$totalParts' : '';
-      title = isShort ? '$cleanSeries$partTag #Shorts' : '$cleanSeries$partTag';
+      final safeBase = excludeMovieNames
+          ? (totalParts > 1 ? 'Wait For That Twist' : 'Watch Till The Very End')
+          : cleanSeries;
+      title = isShort ? '$safeBase$partTag #Shorts' : '$safeBase$partTag';
     }
     if (isShort && !title.toLowerCase().contains('#shorts')) {
       const suffix = ' #Shorts';
@@ -110,11 +101,18 @@ class YouTubeMetadataNormalizer {
       title = title.substring(0, maxTitleChars).trimRight();
     }
 
-    var desc = rawDescription.trim();
-    if (desc.isEmpty) {
+    var desc = (excludeMovieNames
+            ? YouTubeMetadataSanitizer.scrubText(rawDescription, blocked)
+            : rawDescription)
+        .trim();
+    if (YouTubeMetadataSanitizer.stripHashtags(desc).isEmpty) {
       final body = totalParts > 1
-          ? 'Watch Part $partIndex of $totalParts from $cleanSeries!\nSubscribe for the next part.'
-          : '$cleanSeries\nSubscribe for more videos!';
+          ? (excludeMovieNames
+              ? 'Watch Part $partIndex of $totalParts! Wait for the unexpected twist.\nSubscribe so you do not miss the next part.'
+              : 'Watch Part $partIndex of $totalParts from $cleanSeries!\nSubscribe for the next part.')
+          : (excludeMovieNames
+              ? 'Watch till the very end!\nSubscribe for more videos!'
+              : '$cleanSeries\nSubscribe for more videos!');
       desc = isShort ? '$body\n\n#Shorts #YouTubeShorts' : body;
     }
     if (playlistUrl.isNotEmpty && !desc.contains(playlistUrl)) {
@@ -130,19 +128,34 @@ class YouTubeMetadataNormalizer {
     final tags = <String>[];
     final seen = <String>{};
     var budget = 0;
-    for (final raw in rawTags) {
+    void tryAddTag(String raw) {
       final clean =
           raw.replaceAll('#', '').replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (clean.isEmpty || !seen.add(clean.toLowerCase())) continue;
+      if (clean.isEmpty) return;
+      if (excludeMovieNames &&
+          YouTubeMetadataSanitizer.isBlockedTag(clean, blocked)) {
+        return;
+      }
+      if (!seen.add(clean.toLowerCase())) return;
       final cost = clean.length + (tags.isEmpty ? 0 : 1);
-      if (budget + cost > maxTagsTotalChars) break;
+      if (budget + cost > maxTagsTotalChars) return;
       tags.add(clean);
       budget += cost;
     }
-    if (isShort &&
-        !seen.contains('shorts') &&
-        budget + 7 <= maxTagsTotalChars) {
-      tags.add('shorts');
+
+    for (final raw in rawTags) {
+      tryAddTag(raw);
+    }
+    if (isShort) tryAddTag('shorts');
+    if (tags.length < 3 && excludeMovieNames) {
+      for (final g in [
+        if (isShort) ...['youtubeshorts', 'viral shorts'],
+        'trending',
+        'must watch',
+        'storytime',
+      ]) {
+        tryAddTag(g);
+      }
     }
 
     final validCat = categories.containsKey(categoryId) ? categoryId : '24';
@@ -150,6 +163,10 @@ class YouTubeMetadataNormalizer {
     final normAudLang = defaultAudioLanguage.trim().isNotEmpty
         ? normalizeLanguageCode(defaultAudioLanguage)
         : normLang;
+    final cleanPinned = (excludeMovieNames
+            ? YouTubeMetadataSanitizer.scrubText(pinnedComment, blocked)
+            : pinnedComment)
+        .trim();
 
     return YouTubeMetadataResult(
       title: title,
@@ -158,7 +175,8 @@ class YouTubeMetadataNormalizer {
       categoryId: validCat,
       defaultLanguage: normLang,
       defaultAudioLanguage: normAudLang,
-      pinnedComment: pinnedComment.trim(),
+      pinnedComment: cleanPinned,
+      detectedMediaNames: blocked,
       containsSyntheticMedia: containsSyntheticMedia,
       isShort: isShort,
       source: source,
@@ -176,41 +194,67 @@ class YouTubeMetadataNormalizer {
     String audioLanguage = '',
     String playlistUrl = '',
     bool isShort = true,
+    bool excludeMovieNames = true,
+    Iterable<String> sourceNames = const [],
+    Iterable<String> blockedTerms = const [],
   }) {
-    final cleanSeries =
-        seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim().isEmpty
+    final blocked = excludeMovieNames
+        ? YouTubeMetadataSanitizer.collectBlockedTerms(
+            sourceNames: sourceNames,
+            explicitBlockedTerms: blockedTerms,
+          )
+        : const <String>[];
+    final cleanSeries = excludeMovieNames
+        ? ''
+        : (seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim().isEmpty
             ? 'Video'
-            : seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim();
+            : seriesTitle.replaceAll(RegExp(r'[_-]+'), ' ').trim());
     final isFinal = totalParts >= 2 && partIndex == totalParts;
-    final hookTitle = totalParts > 1
-        ? (isFinal
-            ? '$cleanSeries — Finale Part $partIndex/$totalParts: The Ending'
-            : '$cleanSeries — Part $partIndex/$totalParts • Wait For It')
-        : '$cleanSeries | Full ${isShort ? "Short" : "Video"}';
+    final nicheClean =
+        YouTubeMetadataSanitizer.scrubText(niche, blocked).trim();
+    final safeNiche = nicheClean.isEmpty ? 'Entertainment' : nicheClean;
+    final hookTitle = YouTubeMetadataHooks.safeHookTitle(
+      partIndex: partIndex,
+      totalParts: totalParts,
+      isShort: isShort,
+      excludeMovieNames: excludeMovieNames,
+      seriesTitle: seriesTitle,
+      niche: safeNiche,
+      blockedTerms: blocked,
+    );
     final nextLine = totalParts > 1
         ? (isFinal
             ? 'Thanks for watching the complete series! Share your reaction below.'
             : 'Part $partIndex of $totalParts — Subscribe so you do not miss Part ${partIndex + 1}!')
         : 'Subscribe for more high-quality uploads!';
-    final nicheTag = niche.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+    final nicheTag = safeNiche.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
     final seriesTag = cleanSeries.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
     final tagsLine = isShort
-        ? '#Shorts #${nicheTag.isEmpty ? "Viral" : nicheTag} #${seriesTag.isEmpty ? "Series" : seriesTag}'
-        : '#${nicheTag.isEmpty ? "Entertainment" : nicheTag} #${seriesTag.isEmpty ? "Video" : seriesTag}';
+        ? '#Shorts #${nicheTag.isEmpty ? "Viral" : nicheTag} #${!excludeMovieNames && seriesTag.isNotEmpty ? seriesTag : "MustWatch"}'
+        : '#${nicheTag.isEmpty ? "Entertainment" : nicheTag} #${!excludeMovieNames && seriesTag.isNotEmpty ? seriesTag : "StoryTime"}';
     final langCode = normalizeLanguageCode(language);
     final rawTags = <String>[
       if (isShort) ...['shorts', 'youtubeshorts', 'viral shorts'],
-      cleanSeries.toLowerCase(),
-      totalParts > 1
-          ? '${cleanSeries.toLowerCase()} part $partIndex'
-          : '${cleanSeries.toLowerCase()} full video',
-      niche.toLowerCase(),
+      if (!excludeMovieNames) ...[
+        cleanSeries.toLowerCase(),
+        totalParts > 1
+            ? '${cleanSeries.toLowerCase()} part $partIndex'
+            : '${cleanSeries.toLowerCase()} full video',
+      ] else ...[
+        'trending',
+        'must watch',
+        'plot twist',
+        'storytelling',
+      ],
+      safeNiche.toLowerCase(),
       if (langCode.isNotEmpty) langCode else language.toLowerCase(),
     ];
 
     return normalize(
       rawTitle: hookTitle,
-      rawDescription: '$cleanSeries\n$nextLine\n\n$tagsLine',
+      rawDescription: excludeMovieNames
+          ? '$nextLine\n\n$tagsLine'
+          : '$cleanSeries\n$nextLine\n\n$tagsLine',
       rawTags: rawTags,
       categoryId: '24',
       seriesTitle: seriesTitle,
@@ -223,10 +267,14 @@ class YouTubeMetadataNormalizer {
           ? normalizeLanguageCode(audioLanguage)
           : langCode,
       pinnedComment: isFinal
-          ? 'What did you think of the ending of $cleanSeries?'
+          ? 'What did you think of that ending?'
           : 'Which moment from Part $partIndex was your favorite?',
       source: 'offline_fallback',
       note: 'Generated smart SEO template without Gemini API call.',
+      excludeMovieNames: excludeMovieNames,
+      sourceNames: sourceNames,
+      blockedTerms: blockedTerms,
+      niche: safeNiche,
     );
   }
 }

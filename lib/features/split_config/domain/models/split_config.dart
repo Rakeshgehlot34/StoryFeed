@@ -41,7 +41,7 @@ class SplitConfig {
 
   const SplitConfig({
     this.targetDurationSeconds = AppConstants.defaultClipDurationSeconds,
-    this.mode = SplitMode.fast,
+    this.mode = SplitMode.precise,
     this.canvasSpec = const CanvasSpec(),
     this.backgroundSpec = BackgroundSpec.defaultSpec,
     this.overlaySpec = const OverlaySpec(),
@@ -88,7 +88,9 @@ class SplitConfig {
     bool? cropToFill,
     bool? mergeShortTrailingClip,
     TrimRange? trimRange,
+    bool clearTrimRange = false,
     String? customBaseName,
+    bool clearCustomBaseName = false,
     VerticalPosition? verticalPosition,
     double? verticalOffsetFraction,
     SinglePartFileNameMode? singlePartFileNameMode,
@@ -103,8 +105,9 @@ class SplitConfig {
       cropToFill: cropToFill ?? this.cropToFill,
       mergeShortTrailingClip:
           mergeShortTrailingClip ?? this.mergeShortTrailingClip,
-      trimRange: trimRange ?? this.trimRange,
-      customBaseName: customBaseName ?? this.customBaseName,
+      trimRange: clearTrimRange ? null : (trimRange ?? this.trimRange),
+      customBaseName:
+          clearCustomBaseName ? null : (customBaseName ?? this.customBaseName),
       verticalPosition: verticalPosition ?? this.verticalPosition,
       verticalOffsetFraction:
           verticalOffsetFraction ?? this.verticalOffsetFraction,

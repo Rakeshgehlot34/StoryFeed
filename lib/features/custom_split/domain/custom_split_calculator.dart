@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/utils/formatters.dart';
 import 'models/custom_clip_plan.dart';
 import 'models/custom_split_config.dart';
 
@@ -398,12 +399,7 @@ class CustomSplitCalculator {
   }
 
   static String _deriveBaseName(String sourceName) {
-    var name = sourceName;
-    final dotIdx = name.lastIndexOf('.');
-    if (dotIdx > 0) {
-      name = name.substring(0, dotIdx);
-    }
-    return _sanitizeBaseName(name);
+    return _sanitizeBaseName(Formatters.stripVideoExtension(sourceName));
   }
 
   static String _sanitizeBaseName(String name) {

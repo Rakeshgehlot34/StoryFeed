@@ -19,14 +19,37 @@ class SectionMessagesPanel extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final showCombine = overlaySpec.partLabelMode != PartLabelMode.never &&
-        (overlaySpec.midPartsMessageEnabled ||
+        (overlaySpec.firstPartMessageEnabled ||
+            overlaySpec.midPartsMessageEnabled ||
             overlaySpec.lastPartMessageEnabled);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _SectionToggleBlock(
-          title: 'Parts 1 \u279C Second-Last Message',
+          title: 'Start / First Part Message (Part 1)',
+          subtitle:
+              'Turn ON to set a custom message for Part 1; turn OFF to use middle/auto label.',
+          enabled: overlaySpec.firstPartMessageEnabled,
+          value: overlaySpec.firstPartMessage,
+          hintText: 'e.g. Watch Till The End!',
+          quickPresets: const [
+            'Watch Till The End!',
+            'Part 1 \u2022 Story Begins',
+            'Episode {n}/{total} \u2022 Must Watch',
+          ],
+          onToggle: (val) => onOverlayChanged(
+            overlaySpec.copyWith(firstPartMessageEnabled: val),
+          ),
+          onTextChanged: (txt) => onOverlayChanged(
+            overlaySpec.copyWith(firstPartMessage: txt),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _SectionToggleBlock(
+          title: overlaySpec.firstPartMessageEnabled
+              ? 'Middle Parts (2 \u279C Second-Last) Message'
+              : 'Parts 1 \u279C Second-Last Message',
           subtitle:
               'Turn ON to add e.g. "To Be Continued..."; turn OFF to skip.',
           enabled: overlaySpec.midPartsMessageEnabled,
@@ -169,78 +192,81 @@ class _SectionToggleBlockState extends State<_SectionToggleBlock> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: colorScheme.surface.withValues(alpha: 0.45),
+    return Material(
+      color: colorScheme.surface.withValues(alpha: 0.45),
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
+        side: BorderSide(
           color: colorScheme.outlineVariant.withValues(alpha: 0.5),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(
-              widget.title,
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                widget.title,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-            subtitle: Text(
-              widget.subtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontSize: 11,
+              subtitle: Text(
+                widget.subtitle,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                ),
               ),
+              value: widget.enabled,
+              onChanged: widget.onToggle,
             ),
-            value: widget.enabled,
-            onChanged: widget.onToggle,
-          ),
-          if (widget.enabled) ...[
-            const SizedBox(height: 6),
-            TextField(
-              controller: _controller,
-              decoration: InputDecoration(
-                hintText: widget.hintText,
-                isDense: true,
-                border: const OutlineInputBorder(),
-                suffixIcon: widget.value.isNotEmpty
-                    ? IconButton(
-                        tooltip: 'Clear message',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () {
-                          _controller.clear();
-                          widget.onTextChanged('');
-                        },
-                      )
-                    : null,
+            if (widget.enabled) ...[
+              const SizedBox(height: 6),
+              TextField(
+                controller: _controller,
+                decoration: InputDecoration(
+                  hintText: widget.hintText,
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  suffixIcon: widget.value.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Clear message',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            _controller.clear();
+                            widget.onTextChanged('');
+                          },
+                        )
+                      : null,
+                ),
+                onChanged: widget.onTextChanged,
               ),
-              onChanged: widget.onTextChanged,
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: widget.quickPresets.map((preset) {
-                return ChoiceChip(
-                  label: Text(preset, style: const TextStyle(fontSize: 11)),
-                  selected: widget.value.trim() == preset,
-                  onSelected: (_) {
-                    _controller.value = TextEditingValue(
-                      text: preset,
-                      selection: TextSelection.collapsed(offset: preset.length),
-                    );
-                    widget.onTextChanged(preset);
-                  },
-                );
-              }).toList(),
-            ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: widget.quickPresets.map((preset) {
+                  return ChoiceChip(
+                    label: Text(preset, style: const TextStyle(fontSize: 11)),
+                    selected: widget.value.trim() == preset,
+                    onSelected: (_) {
+                      _controller.value = TextEditingValue(
+                        text: preset,
+                        selection:
+                            TextSelection.collapsed(offset: preset.length),
+                      );
+                      widget.onTextChanged(preset);
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

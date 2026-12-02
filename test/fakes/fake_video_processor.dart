@@ -535,6 +535,14 @@ class FakeVideoProcessor implements VideoProcessor {
     return controller.stream;
   }
 
+  Future<String?> Function(String path)? onPrepareShortsSafeClip;
+
+  @override
+  Future<String?> prepareShortsSafeClip(String inputPath) async =>
+      onPrepareShortsSafeClip != null
+          ? onPrepareShortsSafeClip!(inputPath)
+          : null;
+
   @override
   Future<void> cancel() async {
     isCancelled = true;

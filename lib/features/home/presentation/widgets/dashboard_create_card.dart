@@ -96,6 +96,18 @@ class DashboardCreateCard extends ConsumerWidget {
               ),
             ],
           ),
+          const SizedBox(height: AppTokens.spaceSm),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              icon: const Icon(Icons.rocket_launch_outlined, size: 18),
+              label: const Text('Upload / Schedule to YouTube (No Split)'),
+              onPressed: () => context.push(
+                AppRoutes.youtubePublish,
+                extra: const {'directUpload': true},
+              ),
+            ),
+          ),
         ],
       ),
     );

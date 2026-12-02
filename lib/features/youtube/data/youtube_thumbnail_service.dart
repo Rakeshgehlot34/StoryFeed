@@ -4,6 +4,7 @@ import 'dart:io';
 import '../../../core/errors/app_exception.dart';
 import '../../processing/domain/video_processor.dart';
 import '../../screenshot/domain/models/screenshot_config.dart';
+import 'youtube_clip_file_helper.dart';
 
 /// Handles auto frame thumbnail capture via [VideoProcessor] and uploading
 /// custom JPEG/PNG thumbnails via the YouTube Data API v3 `thumbnails.set` endpoint.
@@ -30,7 +31,9 @@ class YouTubeThumbnailService {
         'Video processor unavailable for frame capture.',
       );
     }
-    if (clipPath.isEmpty || !await File(clipPath).exists()) {
+    if (clipPath.isEmpty ||
+        (!clipPath.startsWith('content://') &&
+            !await File(clipPath).exists())) {
       throw const YouTubePublishException(
         'Source clip file missing for thumbnail extraction.',
       );
@@ -40,12 +43,15 @@ class YouTubeThumbnailService {
     final dir = await Directory.systemTemp.createTemp('yt_thumb_');
     final outPath =
         '${dir.path}/thumb_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    return processor.captureSingleFrame(
-      inputPath: clipPath,
-      timestampSeconds: targetSec,
-      format: ScreenshotImageFormat.jpeg,
-      jpegQuality: 92,
-      outputFilePath: outPath,
+    return YouTubeClipFileHelper.withLocalClipFile(
+      clipPath,
+      (localPath) => processor.captureSingleFrame(
+        inputPath: localPath,
+        timestampSeconds: targetSec,
+        format: ScreenshotImageFormat.jpeg,
+        jpegQuality: 92,
+        outputFilePath: outPath,
+      ),
     );
   }
 

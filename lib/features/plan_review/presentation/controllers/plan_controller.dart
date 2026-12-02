@@ -274,6 +274,14 @@ class PlanReviewController extends Notifier<ClipPlan?> {
       spec.position.name,
     );
     await prefs.setBool(
+      AppConstants.prefKeyOverlayFirstPartEnabled,
+      spec.firstPartMessageEnabled,
+    );
+    await prefs.setString(
+      AppConstants.prefKeyOverlayFirstPartMessage,
+      spec.firstPartMessage,
+    );
+    await prefs.setBool(
       AppConstants.prefKeyOverlayMidPartsEnabled,
       spec.midPartsMessageEnabled,
     );

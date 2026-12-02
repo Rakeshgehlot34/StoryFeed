@@ -44,6 +44,7 @@ class SafClipWriter implements ClipWriter {
         treeUri: treeUri,
         fileName: targetFileName,
         mimeType: 'video/mp4',
+        overwrite: duplicateHandling == DuplicateHandling.overwrite,
       );
 
       AppLogger.info(

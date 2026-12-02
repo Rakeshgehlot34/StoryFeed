@@ -20,6 +20,7 @@ import '../../../split_config/domain/models/overlay_spec.dart';
 import '../../../split_config/domain/models/split_config.dart';
 import '../../../split_config/presentation/controllers/split_config_controller.dart';
 import '../controllers/settings_controller.dart';
+import '../widgets/youtube_settings_section.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -48,6 +49,8 @@ class SettingsScreen extends ConsumerWidget {
           ),
           children: [
             _buildOutputSection(context, ref, outputDirAsync, settings),
+            const Divider(),
+            const YouTubeSettingsSection(),
             const Divider(),
             _buildShortsDefaultsSection(
               context,

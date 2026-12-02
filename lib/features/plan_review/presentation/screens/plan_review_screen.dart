@@ -17,9 +17,7 @@ import '../../../../shared/widgets/info_banner.dart';
 import '../../../../shared/widgets/primary_button.dart';
 import '../../../output/domain/models/exported_clip.dart';
 import '../../../output/presentation/controllers/output_controller.dart';
-import '../../../processing/domain/filter_graph_builder.dart';
 import '../../../processing/presentation/controllers/processing_controller.dart';
-import '../../../split_config/domain/models/background_spec.dart';
 import '../../../split_config/domain/models/clip_plan.dart';
 import '../../../split_config/domain/models/plan_validator.dart';
 import '../../../split_config/domain/models/split_config.dart';
@@ -36,7 +34,6 @@ import '../widgets/part_preview_dialog.dart';
 import '../widgets/plan_header_card.dart';
 import '../widgets/plan_part_tile.dart';
 import '../widgets/split_part_dialog.dart';
-import '../widgets/workflow_choice_dialog.dart';
 
 class PlanReviewScreen extends ConsumerStatefulWidget {
   const PlanReviewScreen({super.key});
@@ -268,32 +265,8 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
       return;
     }
 
-    // 7. Check if workflow choice is recommended for long plans
-    var effectiveConfig = config;
-    if (specificPartIndices == null &&
-        (plan.totalParts >= 20 || plan.totalPlannedDurationSeconds >= 1200)) {
-      final choice = await showDialog<SplitWorkflowType>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => WorkflowChoiceDialog(
-          totalParts: plan.totalParts,
-          totalDurationSeconds: plan.totalPlannedDurationSeconds,
-        ),
-      );
-      if (choice == null) {
-        setState(
-          () => _inlineError =
-              'Export paused: Please select a workflow mode to proceed.',
-        );
-        return;
-      }
-      if (choice == SplitWorkflowType.twoStage) {
-        // If user specifically requested precise mode in settings, preserve exact frame accuracy
-        if (config.mode != SplitMode.precise) {
-          effectiveConfig = config.copyWith(mode: SplitMode.fast);
-        }
-      }
-    }
+    // 7. Always use unified single-step frame-accurate encoding (matching Web pipeline)
+    final effectiveConfig = config.copyWith(mode: SplitMode.precise);
 
     // Acquire idempotency lock
     setState(() {
@@ -534,7 +507,6 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
     final planNotifier = ref.read(planReviewControllerProvider.notifier);
     final partItems = ref.watch(partItemsControllerProvider);
     final partNotifier = ref.read(partItemsControllerProvider.notifier);
-    final video = ref.watch(videoPickerControllerProvider).valueOrNull;
 
     if (plan == null) {
       return Scaffold(
@@ -610,21 +582,6 @@ class _PlanReviewScreenState extends ConsumerState<PlanReviewScreen> {
           if (plan.totalParts == 1) ...[
             const InfoBanner(
               message: 'Your video fits in 1 short. No splitting needed!',
-              type: InfoBannerType.info,
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (plan.totalParts == 1 &&
-              video != null &&
-              FilterGraphBuilder.matchesCanvasAspectRatio(
-                sourceWidth: video.width,
-                sourceHeight: video.height,
-                canvasSpec: plan.canvasSpec,
-              ) &&
-              plan.backgroundSpec.type == BackgroundType.solidColor &&
-              !plan.cropToFill) ...[
-            const InfoBanner(
-              message: 'Already Shorts-ready: Fast stream copy available.',
               type: InfoBannerType.info,
             ),
             const SizedBox(height: 12),

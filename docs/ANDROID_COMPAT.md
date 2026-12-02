@@ -54,12 +54,13 @@ Verification command:
 
 ## 3. Video Codec & Hardware Encoder Fallbacks
 
-ShortsSplitter features adaptive video encoding across Android hardware:
+ShortsSplitter prioritizes deterministic, Web-parity encoding across Android devices (including MediaTek Dimensity / Realme 13+ and Snapdragon devices):
 
-- **Hardware Acceleration:** On Android 9 through Android 16, ShortsSplitter probes for the `h264_mediacodec` hardware encoder. Hardware encoding yields 4x faster exports and minimal battery consumption.
-- **Universal Software Fallback:** If `h264_mediacodec` is unavailable, FFmpeg falls back transparently to software `libx264` with `-preset ultrafast` and native source frame rate (preserving original fps without forcing CPU-heavy frame interpolation).
+- **Web-Parity Primary Software Transcode (`libx264` ARM64 NEON):** Uses `libx264 -profile:v high -preset veryfast` (`-level 4.1` CRF 22 for 1080p, `-level 5.1` CRF 18 for 4K, `-pix_fmt yuv420p`) compiled with ARM64 NEON SIMD in `ffmpeg-kit-full-gpl`, with Android thread count capped at `2–4` (`2` at 4K) and `-filter_complex_threads 2` plus `android:largeHeap="true"` and explicit `com.antonkarpenko.ffmpegkit.**` ProGuard rules. Avoiding OEM `h264_mediacodec` buffer-mode first-tries eliminates green-frame pixel-stride glitches and silent truncated outputs on MediaTek Dimensity hardware (`Realme 13+` / Dimensity 7300 Energy).
+- **Stream & Low-Memory Compatibility Fallback:** `getMetadata` skips `attached_pic` cover-art streams and probes `default` audio streams (`-map 0:v:0` and `-map 0:a:{defaultAudioIndex}?`). If primary transcoding fails or fails `FFprobe` video stream verification, FFmpeg cleans partial temp files and retries with low-memory `libx264 -profile:v main -preset ultrafast -crf 24` (level `4.1`/`5.1`, capped `-threads 2`, stepping 4K down to 1080p if needed) and surfaces exact `returnCode` + FFmpeg stderr in `VideoProcessingException`.
+- **Progress-Aware Stall Watchdog:** Monitors live FFmpeg frame/time statistics (aborting only after 120s of zero progress up to a 1800s wall-clock cap) instead of killing long high-resolution exports at a fixed 300s timer.
 - **Decoder Compatibility:** Universal hardware and software decoding for H.264 (AVC), H.265 (HEVC), VP8, VP9, and AV1 containers into raw YUV420p frames.
-- **Audio Codec:** Audio is normalized to `AAC-LC` (`-c:a aac -b:a 192k -ar 44100`), preventing silent video playback defects on mobile platforms.
+- **Audio Codec:** Audio is normalized to stereo `AAC-LC` (`-c:a aac -b:a 192k -ac 2 -ar 48000`, `320k` for 4K), matching YouTube/Shorts ingestion standards.
 
 ---
 
@@ -123,5 +124,9 @@ Execute this verification sequence on representative physical hardware or emulat
 - **Mitigation:** On every app launch, `OutputRepository` verifies that the persisted tree URI is still valid. If revoked, it routes exports to app-specific external storage and prompts the user in Settings.
 
 ### 3. Android 15/16 Media Processing Timeout
-- **Quirk:** Android 15/16 enforces execution limits for `mediaProcessing` foreground services.
-- **Mitigation:** ShortsSplitter processes clips rapidly (seconds per clip) and provides the required `onTimeout` lifecycle callback to safely clean up and shut down without crashing the host process.
+- **Quirk:** Android 15/16 enforces execution limits for `mediaProcessing` foreground services and throws `ForegroundServiceDidNotStartInTimeException` if a completion action calls `startForegroundService()` without `startForeground()`.
+- **Mitigation:** `ExportForegroundService` posts completion notifications directly via `NotificationManager`, stops cleanly via `stopService()`, and handles `onTimeout` safely.
+
+### 4. Android 13–15 Photo Picker ID Filenames & Nested SAF Tree URIs
+- **Quirk:** Android Photo Picker (`PickVisualMedia`) masks `OpenableColumns.DISPLAY_NAME` as a numeric media ID (e.g., `1000012345.mp4`), and Android `DocumentFile.fromSingleUri()` fails on subfolder `/tree/.../document/...` URIs.
+- **Mitigation:** `StorageBridge.resolveMediaDisplayName` resolves original filenames from `OpenableColumns` / `MediaStore` (`_ID` and byte size lookup), `Formatters.sanitizeFileName` preserves internal dots in movie titles, `copyContentUriToTempFile` streams off the UI thread, and SAF subfolder checks validate against persisted parent tree grants with `DocumentFile.fromTreeUri()`.

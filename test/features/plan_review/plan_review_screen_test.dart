@@ -67,6 +67,48 @@ void main() {
       expect(find.text('Reset Split Plan?'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'PlanReviewScreen omits Fast stream-copy banner and WorkflowChoiceDialog on >= 25 parts',
+    (WidgetTester tester) async {
+      const longVideo = PickedVideo(
+        path: '/test/long_video.mp4',
+        fileName: 'long_video.mp4',
+        baseName: 'long_video',
+        sizeInBytes: 1024 * 1024 * 250,
+        duration: Duration(seconds: 750),
+        width: 1080,
+        height: 1920,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoPickerControllerProvider.overrideWith(
+              () => _FakeVideoPickerController(longVideo),
+            ),
+            outputDirectoryProvider.overrideWith(
+              () => _FakeOutputDirectoryNotifier('/test/output'),
+            ),
+          ],
+          child: const MaterialApp(home: PlanReviewScreen()),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plan Review'), findsOneWidget);
+      expect(
+        find.text('Already Shorts-ready: Fast stream copy available.'),
+        findsNothing,
+      );
+      expect(find.text('Choose Export Workflow'), findsNothing);
+      expect(
+        find.textContaining('Split first, convert later'),
+        findsNothing,
+      );
+    },
+  );
 }
 
 class _FakeVideoPickerController extends VideoPickerController {

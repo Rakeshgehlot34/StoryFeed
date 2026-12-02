@@ -9,6 +9,9 @@ import '../../../../shared/services/app_messenger.dart';
 import '../../../../shared/widgets/error_state.dart';
 import '../../../../shared/widgets/info_banner.dart';
 import '../../../../shared/widgets/primary_button.dart';
+import '../../../../shared/widgets/secondary_button.dart';
+import '../../../output/domain/models/exported_clip.dart';
+import '../../../video_picker/domain/models/picked_video.dart';
 import '../../../video_picker/presentation/controllers/video_picker_controller.dart';
 import '../../../video_picker/presentation/widgets/video_preview_card.dart';
 
@@ -46,6 +49,25 @@ class _SelectVideoScreenState extends ConsumerState<SelectVideoScreen> {
 
     setState(() => _inlineError = null);
     context.push(AppRoutes.createTrim);
+  }
+
+  void _onUploadWithoutSplit(PickedVideo video) {
+    final clip = ExportedClip(
+      path: video.path,
+      fileName: video.fileName,
+      partIndex: 1,
+      totalParts: 1,
+      duration: video.duration,
+      sizeInBytes: video.sizeInBytes,
+      createdAt: DateTime.now(),
+    );
+    context.push(
+      AppRoutes.youtubePublish,
+      extra: {
+        'clips': [clip],
+        'baseName': video.baseName,
+      },
+    );
   }
 
   @override
@@ -114,6 +136,12 @@ class _SelectVideoScreenState extends ConsumerState<SelectVideoScreen> {
                       label: 'Proceed to Trim',
                       icon: Icons.arrow_forward_rounded,
                       onPressed: _onProceed,
+                    ),
+                    const SizedBox(height: AppTokens.spaceSm),
+                    SecondaryButton(
+                      label: 'Upload to YouTube Without Splitting',
+                      icon: Icons.rocket_launch_outlined,
+                      onPressed: () => _onUploadWithoutSplit(video),
                     ),
                   ],
                 );
@@ -251,6 +279,18 @@ class _SelectVideoScreenState extends ConsumerState<SelectVideoScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: AppTokens.spaceSm),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              icon: const Icon(Icons.rocket_launch_outlined, size: 18),
+              label: const Text('Direct Upload Folder / Videos (No Split)'),
+              onPressed: () => context.push(
+                AppRoutes.youtubePublish,
+                extra: const {'directUpload': true},
+              ),
+            ),
           ),
         ],
       ),

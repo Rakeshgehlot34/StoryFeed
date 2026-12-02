@@ -115,18 +115,9 @@ class OverlaySettingsCard extends StatelessWidget {
   }
 
   Widget _buildTemplateInput(BuildContext context) {
-    return TextFormField(
-      initialValue: overlaySpec.template,
-      decoration: const InputDecoration(
-        labelText: 'Label Template',
-        hintText: 'Part {n}/{total}',
-        isDense: true,
-        border: OutlineInputBorder(),
-        helperText: 'Available tokens: {n}, {total}, {name}',
-      ),
-      onChanged: (val) {
-        onOverlayChanged(overlaySpec.copyWith(template: val));
-      },
+    return _SyncedTemplateField(
+      value: overlaySpec.template,
+      onChanged: (val) => onOverlayChanged(overlaySpec.copyWith(template: val)),
     );
   }
 
@@ -165,6 +156,58 @@ class OverlaySettingsCard extends StatelessWidget {
       onChanged: (val) {
         onOverlayChanged(overlaySpec.copyWith(displayWholeClip: val));
       },
+    );
+  }
+}
+
+class _SyncedTemplateField extends StatefulWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  const _SyncedTemplateField({required this.value, required this.onChanged});
+
+  @override
+  State<_SyncedTemplateField> createState() => _SyncedTemplateFieldState();
+}
+
+class _SyncedTemplateFieldState extends State<_SyncedTemplateField> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SyncedTemplateField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != _ctrl.text) {
+      _ctrl.value = TextEditingValue(
+        text: widget.value,
+        selection: TextSelection.collapsed(offset: widget.value.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: _ctrl,
+      decoration: const InputDecoration(
+        labelText: 'Label Template',
+        hintText: 'Part {n}/{total}',
+        isDense: true,
+        border: OutlineInputBorder(),
+        helperText: 'Available tokens: {n}, {total}, {name}',
+      ),
+      onChanged: widget.onChanged,
     );
   }
 }

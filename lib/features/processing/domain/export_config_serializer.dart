@@ -37,7 +37,7 @@ class ExportConfigSerializer {
   static SplitConfig splitConfigFromJson(Map<String, Object?> json) {
     final mode = SplitMode.values.firstWhere(
       (e) => e.name == json['mode'],
-      orElse: () => SplitMode.fast,
+      orElse: () => SplitMode.precise,
     );
     final canvasFormat = CanvasFormat.values.firstWhere(
       (e) => e.name == json['canvasFormat'],
@@ -100,6 +100,8 @@ class ExportConfigSerializer {
         'boxColorValue': spec.boxColorValue,
         'displayWholeClip': spec.displayWholeClip,
         'displayDurationSeconds': spec.displayDurationSeconds,
+        'firstPartMessageEnabled': spec.firstPartMessageEnabled,
+        'firstPartMessage': spec.firstPartMessage,
         'midPartsMessageEnabled': spec.midPartsMessageEnabled,
         'midPartsMessage': spec.midPartsMessage,
         'lastPartMessageEnabled': spec.lastPartMessageEnabled,
@@ -131,6 +133,10 @@ class ExportConfigSerializer {
       displayWholeClip: json['displayWholeClip'] as bool? ?? true,
       displayDurationSeconds:
           (json['displayDurationSeconds'] as num?)?.toDouble() ?? 3.0,
+      firstPartMessageEnabled:
+          json['firstPartMessageEnabled'] as bool? ?? false,
+      firstPartMessage:
+          json['firstPartMessage'] as String? ?? 'Watch Till The End!',
       midPartsMessageEnabled: json['midPartsMessageEnabled'] as bool? ?? false,
       midPartsMessage:
           json['midPartsMessage'] as String? ?? 'To Be Continued...',

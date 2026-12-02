@@ -19,6 +19,7 @@ class GroupedHistoryCard extends StatefulWidget {
   final void Function(Part part)? onPlayPart;
   final void Function(Part part)? onConvertPart;
   final VoidCallback? onContinueProject;
+  final VoidCallback? onPublishYouTube;
 
   const GroupedHistoryCard({
     super.key,
@@ -31,6 +32,7 @@ class GroupedHistoryCard extends StatefulWidget {
     this.onPlayPart,
     this.onConvertPart,
     this.onContinueProject,
+    this.onPublishYouTube,
   });
 
   @override
@@ -145,7 +147,7 @@ class _GroupedHistoryCardState extends State<GroupedHistoryCard> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${(widget.item.source.durationSeconds).toStringAsFixed(1)}s · ${isConverted ? 'Converted Short' : 'Raw Clip'}',
+                      '${(widget.item.source.durationSeconds).toStringAsFixed(1)}s · ${isConverted ? 'Converted Short' : 'Split Clip'}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -307,6 +309,12 @@ class _GroupedHistoryCardState extends State<GroupedHistoryCard> {
                     label: const Text('Share All'),
                     onPressed: () => _shareAll(context),
                   ),
+                  if (widget.onPublishYouTube != null)
+                    TextButton.icon(
+                      icon: const Icon(Icons.rocket_launch_outlined, size: 18),
+                      label: const Text('YouTube & AI'),
+                      onPressed: widget.onPublishYouTube,
+                    ),
                   if (split < total || converted < split)
                     FilledButton.tonalIcon(
                       icon: const Icon(Icons.play_arrow_rounded, size: 18),
@@ -376,12 +384,6 @@ class _GroupedHistoryCardState extends State<GroupedHistoryCard> {
               icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
               tooltip: 'Play',
               onPressed: () => widget.onPlayPart?.call(part),
-            ),
-          if (part.stage == 'split' && widget.onConvertPart != null)
-            IconButton(
-              icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
-              tooltip: 'Convert to Short',
-              onPressed: () => widget.onConvertPart?.call(part),
             ),
         ],
       ),

@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -12,7 +13,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.documentfile.provider.DocumentFile
 import io.flutter.plugin.common.MethodCall
@@ -65,9 +68,20 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                 }
                 try {
                     val uri = Uri.parse(uriString)
-                    // Check if URI is in persistedUriPermissions
-                    val persisted = context.contentResolver.persistedUriPermissions.any {
-                        it.uri == uri && it.isWritePermission
+                    val requestedTreeId = if (DocumentsContract.isTreeUri(uri)) {
+                        DocumentsContract.getTreeDocumentId(uri)
+                    } else {
+                        null
+                    }
+                    // Check if URI or its enclosing SAF tree root has persisted write permission
+                    val persisted = context.contentResolver.persistedUriPermissions.any { perm ->
+                        perm.isWritePermission && (
+                            perm.uri == uri ||
+                                (requestedTreeId != null &&
+                                    DocumentsContract.isTreeUri(perm.uri) &&
+                                    perm.uri.authority == uri.authority &&
+                                    DocumentsContract.getTreeDocumentId(perm.uri) == requestedTreeId)
+                            )
                     }
                     if (!persisted) {
                         result.success(false)
@@ -90,11 +104,7 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                 Thread {
                     try {
                         val treeUri = Uri.parse(treeUriString)
-                        val parentDoc = if (treeUriString.contains("/document/")) {
-                            DocumentFile.fromSingleUri(context, treeUri) ?: DocumentFile.fromTreeUri(context, treeUri)
-                        } else {
-                            DocumentFile.fromTreeUri(context, treeUri)
-                        }
+                        val parentDoc = DocumentFile.fromTreeUri(context, treeUri)
                         if (parentDoc == null || !parentDoc.canWrite()) {
                             Handler(Looper.getMainLooper()).post {
                                 result.error("SAF_WRITE_DENIED", "Cannot write to selected SAF directory", null)
@@ -196,11 +206,7 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                         }
 
                         val treeUri = Uri.parse(treeUriString)
-                        val treeDoc = if (treeUriString.contains("/document/")) {
-                            DocumentFile.fromSingleUri(context, treeUri) ?: DocumentFile.fromTreeUri(context, treeUri)
-                        } else {
-                            DocumentFile.fromTreeUri(context, treeUri)
-                        }
+                        val treeDoc = DocumentFile.fromTreeUri(context, treeUri)
                         if (treeDoc == null || !treeDoc.canWrite()) {
                             Handler(Looper.getMainLooper()).post {
                                 result.error("SAF_WRITE_DENIED", "Cannot write to selected SAF directory", null)
@@ -208,16 +214,19 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                             return@Thread
                         }
 
-                        // Only scan tree if explicit overwrite requested to avoid directory scanning overhead
+                        // Only scan tree if duplicate handling needs overwrite or clean suffixing
                         val overwrite = call.argument<Boolean>("overwrite") ?: false
+                        var targetFileName = fileName
                         if (overwrite) {
                             val existingFile = treeDoc.findFile(fileName)
                             if (existingFile != null && existingFile.exists()) {
                                 existingFile.delete()
                             }
+                        } else {
+                            targetFileName = resolveUniqueSafFileName(treeDoc, fileName)
                         }
 
-                        val newFileDoc = treeDoc.createFile(mimeType, fileName)
+                        val newFileDoc = treeDoc.createFile(mimeType, targetFileName)
                         if (newFileDoc == null) {
                             Handler(Looper.getMainLooper()).post {
                                 result.error("SAF_CREATE_FAILED", "Failed to create document in SAF folder: $fileName", null)
@@ -258,9 +267,11 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                 }
 
                 val tempFilePath = call.argument<String>("tempFilePath")
-                val relativePath = call.argument<String>("relativePath") ?: "Movies/StoryFeed"
+                val rawRelativePath = call.argument<String>("relativePath") ?: "Movies/StoryFeed"
+                val relativePath = rawRelativePath.trim('/')
                 val fileName = call.argument<String>("fileName")
                 val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
+                val overwrite = call.argument<Boolean>("overwrite") ?: false
 
                 if (tempFilePath == null || fileName == null) {
                     result.error("INVALID_ARGS", "Missing arguments for MediaStore write", null)
@@ -268,6 +279,7 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                 }
 
                 Thread {
+                    var itemUri: Uri? = null
                     try {
                         val sourceFile = File(tempFilePath)
                         if (!sourceFile.exists()) {
@@ -275,6 +287,11 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                                 result.error("SOURCE_NOT_FOUND", "Source temp clip not found", null)
                             }
                             return@Thread
+                        }
+
+                        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        if (overwrite) {
+                            deleteExistingMediaStoreItem(collection, relativePath, fileName)
                         }
 
                         val values = ContentValues().apply {
@@ -285,8 +302,7 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                             put(MediaStore.Video.Media.DATE_ADDED, System.currentTimeMillis() / 1000)
                         }
 
-                        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        val itemUri = context.contentResolver.insert(collection, values)
+                        itemUri = context.contentResolver.insert(collection, values)
                         if (itemUri == null) {
                             Handler(Looper.getMainLooper()).post {
                                 result.error("MEDIASTORE_INSERT_FAILED", "Failed to insert record into MediaStore", null)
@@ -296,6 +312,7 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
 
                         val outputStream = context.contentResolver.openOutputStream(itemUri)
                         if (outputStream == null) {
+                            try { context.contentResolver.delete(itemUri, null, null) } catch (_: Exception) {}
                             Handler(Looper.getMainLooper()).post {
                                 result.error("MEDIASTORE_STREAM_FAILED", "Could not open output stream for MediaStore item", null)
                             }
@@ -317,6 +334,9 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                             result.success(itemUri.toString())
                         }
                     } catch (e: Exception) {
+                        if (itemUri != null) {
+                            try { context.contentResolver.delete(itemUri, null, null) } catch (_: Exception) {}
+                        }
                         Handler(Looper.getMainLooper()).post {
                             result.error("MEDIASTORE_WRITE_ERROR", "Error saving clip to MediaStore: ${e.message}", null)
                         }
@@ -352,27 +372,53 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                     return
                 }
 
-                try {
-                    val uri = Uri.parse(contentUriString)
-                    val inputStream = context.contentResolver.openInputStream(uri)
-                    if (inputStream == null) {
-                        result.error("STREAM_OPEN_FAILED", "Could not open input stream from content URI", null)
-                        return
-                    }
-
+                Thread {
                     val destFile = File(tempDestPath)
-                    destFile.parentFile?.mkdirs()
+                    try {
+                        val uri = Uri.parse(contentUriString)
+                        val inputStream = context.contentResolver.openInputStream(uri)
+                        if (inputStream == null) {
+                            Handler(Looper.getMainLooper()).post {
+                                result.error("STREAM_OPEN_FAILED", "Could not open input stream from content URI", null)
+                            }
+                            return@Thread
+                        }
 
-                    inputStream.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            copyStream(input, output)
+                        destFile.parentFile?.mkdirs()
+
+                        inputStream.use { input ->
+                            FileOutputStream(destFile).use { output ->
+                                copyStream(input, output)
+                            }
+                        }
+
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(destFile.absolutePath)
+                        }
+                    } catch (e: Exception) {
+                        try {
+                            if (destFile.exists()) destFile.delete()
+                        } catch (_: Exception) {}
+                        Handler(Looper.getMainLooper()).post {
+                            result.error("COPY_CONTENT_ERROR", "Failed to stream content URI to temp file: ${e.message}", null)
                         }
                     }
+                }.start()
+            }
 
-                    result.success(destFile.absolutePath)
-                } catch (e: Exception) {
-                    result.error("COPY_CONTENT_ERROR", "Failed to stream content URI to temp file: ${e.message}", null)
+            "resolveMediaDisplayName" -> {
+                val pathOrUri = call.argument<String>("pathOrUri")
+                val preferredName = call.argument<String>("preferredName")
+                if (pathOrUri == null) {
+                    result.success(preferredName)
+                    return
                 }
+                Thread {
+                    val resolved = resolveDisplayNameInternal(pathOrUri, preferredName)
+                    Handler(Looper.getMainLooper()).post {
+                        result.success(resolved)
+                    }
+                }.start()
             }
 
             "scanMediaFile" -> {
@@ -401,6 +447,209 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
                 result.success(isIgnoring)
             }
 
+            "listSafVideos" -> {
+                val treeUriString = call.argument<String>("treeUri")
+                if (treeUriString.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "treeUri is required", null)
+                    return
+                }
+                Thread {
+                    try {
+                        val treeUri = Uri.parse(treeUriString)
+                        val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                        if (rootDoc == null || !rootDoc.exists()) {
+                            Handler(Looper.getMainLooper()).post { result.success(emptyList<Map<String, Any?>>()) }
+                            return@Thread
+                        }
+                        val videoExts = setOf(".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v")
+                        val items = mutableListOf<Map<String, Any?>>()
+                        val seenUris = mutableSetOf<String>()
+                        fun collectFrom(doc: DocumentFile, depth: Int) {
+                            if (depth > 3) return
+                            for (child in doc.listFiles()) {
+                                val name = child.name ?: continue
+                                if (name.startsWith(".")) continue
+                                if (child.isFile) {
+                                    val dotIdx = name.lastIndexOf('.')
+                                    val ext = if (dotIdx >= 0) name.substring(dotIdx).lowercase() else ""
+                                    if (ext in videoExts && child.length() > 512L) {
+                                        val uriStr = child.uri.toString()
+                                        if (!seenUris.add(uriStr)) continue
+                                        val hdr = probeVideoHeader(child.uri)
+                                        items.add(
+                                            mapOf(
+                                                "uri" to uriStr,
+                                                "name" to name,
+                                                "sizeBytes" to child.length(),
+                                                "durationMs" to (hdr["durationMs"] ?: 0L),
+                                                "width" to (hdr["width"] ?: 0),
+                                                "height" to (hdr["height"] ?: 0),
+                                                "lastModifiedMs" to child.lastModified(),
+                                                "folderName" to (rootDoc.name ?: doc.name ?: "")
+                                            )
+                                        )
+                                    }
+                                } else if (child.isDirectory && depth < 3) {
+                                    collectFrom(child, depth + 1)
+                                }
+                            }
+                        }
+                        collectFrom(rootDoc, 0)
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(items)
+                        }
+                    } catch (e: Exception) {
+                        Handler(Looper.getMainLooper()).post {
+                            result.error("SAF_LIST_ERROR", e.message, null)
+                        }
+                    }
+                }.start()
+            }
+
+            "listMediaStoreVideoFolders" -> {
+                Thread {
+                    try {
+                        val folderMap = linkedMapOf<String, MutableMap<String, Any?>>()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                            val projection = arrayOf(
+                                MediaStore.Video.Media._ID,
+                                MediaStore.Video.Media.DISPLAY_NAME,
+                                MediaStore.Video.Media.RELATIVE_PATH,
+                                MediaStore.Video.Media.SIZE,
+                                MediaStore.Video.Media.DATE_MODIFIED
+                            )
+                            context.contentResolver.query(
+                                collection,
+                                projection,
+                                null,
+                                null,
+                                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                            )?.use { cursor ->
+                                val relCol = cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                                val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                                while (cursor.moveToNext()) {
+                                    val relRaw = if (relCol >= 0) (cursor.getString(relCol) ?: "") else ""
+                                    val rel = relRaw.trim('/')
+                                    if (rel.isEmpty()) continue
+                                    val modMs = (if (modCol >= 0) cursor.getLong(modCol) else 0L) * 1000L
+                                    val entry = folderMap.getOrPut(rel) {
+                                        val segs = rel.split('/')
+                                        mutableMapOf(
+                                            "relativePath" to rel,
+                                            "displayName" to (segs.lastOrNull() ?: rel),
+                                            "clipCount" to 0,
+                                            "lastModifiedMs" to modMs
+                                        )
+                                    }
+                                    entry["clipCount"] = (entry["clipCount"] as Int) + 1
+                                }
+                            }
+                        }
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(folderMap.values.toList())
+                        }
+                    } catch (e: Exception) {
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(emptyList<Map<String, Any?>>())
+                        }
+                    }
+                }.start()
+            }
+
+            "listMediaStoreVideosInFolder" -> {
+                val relRaw = call.argument<String>("relativePath") ?: ""
+                val relTrimmed = relRaw.trim('/')
+                if (relTrimmed.isEmpty()) {
+                    result.success(emptyList<Map<String, Any?>>())
+                    return
+                }
+                Thread {
+                    val items = mutableListOf<Map<String, Any?>>()
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                            val projection = arrayOf(
+                                MediaStore.Video.Media._ID,
+                                MediaStore.Video.Media.DISPLAY_NAME,
+                                MediaStore.Video.Media.SIZE,
+                                MediaStore.Video.Media.DURATION,
+                                MediaStore.Video.Media.WIDTH,
+                                MediaStore.Video.Media.HEIGHT,
+                                MediaStore.Video.Media.DATE_MODIFIED
+                            )
+                            val selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ? OR ${MediaStore.Video.Media.RELATIVE_PATH} = ?"
+                            val args = arrayOf("$relTrimmed/", relTrimmed)
+                            context.contentResolver.query(
+                                collection,
+                                projection,
+                                selection,
+                                args,
+                                "${MediaStore.Video.Media.DISPLAY_NAME} ASC"
+                            )?.use { cursor ->
+                                val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                                val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                                val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                                val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                                val wCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                                val hCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                                val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                                while (cursor.moveToNext() && idCol >= 0) {
+                                    val id = cursor.getLong(idCol)
+                                    val uri = Uri.withAppendedPath(collection, id.toString())
+                                    var durMs = if (durCol >= 0) cursor.getLong(durCol) else 0L
+                                    var w = if (wCol >= 0) cursor.getInt(wCol) else 0
+                                    var h = if (hCol >= 0) cursor.getInt(hCol) else 0
+                                    if (durMs <= 0L || w <= 0 || h <= 0) {
+                                        val hdr = probeVideoHeader(uri)
+                                        if (durMs <= 0L) durMs = (hdr["durationMs"] as? Long) ?: 0L
+                                        if (w <= 0) w = (hdr["width"] as? Int) ?: 0
+                                        if (h <= 0) h = (hdr["height"] as? Int) ?: 0
+                                    }
+                                    items.add(
+                                        mapOf(
+                                            "uri" to uri.toString(),
+                                            "name" to (if (nameCol >= 0) cursor.getString(nameCol) else "clip_$id.mp4"),
+                                            "sizeBytes" to (if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L),
+                                            "durationMs" to durMs,
+                                            "width" to w,
+                                            "height" to h,
+                                            "lastModifiedMs" to ((if (modCol >= 0) cursor.getLong(modCol) else 0L) * 1000L)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                    Handler(Looper.getMainLooper()).post {
+                        result.success(items)
+                    }
+                }.start()
+            }
+
+            "probeMediaHeader" -> {
+                val pathOrUri = call.argument<String>("pathOrUri")
+                if (pathOrUri.isNullOrBlank()) {
+                    result.success(null)
+                    return
+                }
+                Thread {
+                    val hdr = try {
+                        val uri = if (pathOrUri.startsWith("content://") || pathOrUri.startsWith("file://")) {
+                            Uri.parse(pathOrUri)
+                        } else {
+                            Uri.fromFile(File(pathOrUri))
+                        }
+                        probeVideoHeader(uri)
+                    } catch (_: Exception) {
+                        emptyMap<String, Any>()
+                    }
+                    Handler(Looper.getMainLooper()).post {
+                        result.success(hdr)
+                    }
+                }.start()
+            }
+
             "requestIgnoreBatteryOptimizations" -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     try {
@@ -422,6 +671,37 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
         }
     }
 
+    private fun probeVideoHeader(uri: Uri): Map<String, Any> {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file" && uri.path != null) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            var w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (rot == 90 || rot == 270) {
+                val tmp = w
+                w = h
+                h = tmp
+            }
+            mapOf(
+                "durationMs" to durMs,
+                "width" to w,
+                "height" to h
+            )
+        } catch (_: Exception) {
+            emptyMap()
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun copyStream(input: InputStream, output: OutputStream) {
         val buffer = ByteArray(BUFFER_SIZE)
         var bytesRead: Int
@@ -429,6 +709,180 @@ class StorageBridge(private val context: Context) : MethodChannel.MethodCallHand
             output.write(buffer, 0, bytesRead)
         }
         output.flush()
+    }
+
+    private fun resolveUniqueSafFileName(treeDoc: DocumentFile, desiredName: String): String {
+        if (treeDoc.findFile(desiredName) == null) return desiredName
+        val dotIndex = desiredName.lastIndexOf('.')
+        val stem = if (dotIndex > 0) desiredName.substring(0, dotIndex) else desiredName
+        val ext = if (dotIndex > 0) desiredName.substring(dotIndex) else ""
+        var counter = 1
+        while (counter < 1000) {
+            val candidate = "${stem}_$counter$ext"
+            if (treeDoc.findFile(candidate) == null) {
+                return candidate
+            }
+            counter++
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
+    }
+
+    private fun deleteExistingMediaStoreItem(collection: Uri, relativePath: String, fileName: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val normalizedWithSlash = "${relativePath.trim('/')}/"
+        val normalizedNoSlash = relativePath.trim('/')
+        try {
+            val projection = arrayOf(MediaStore.Video.Media._ID)
+            val selection = "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND " +
+                "(${MediaStore.Video.Media.RELATIVE_PATH} = ? OR ${MediaStore.Video.Media.RELATIVE_PATH} = ?)"
+            val args = arrayOf(fileName, normalizedWithSlash, normalizedNoSlash)
+            context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                while (cursor.moveToNext() && idCol >= 0) {
+                    val id = cursor.getLong(idCol)
+                    val existingUri = Uri.withAppendedPath(collection, id.toString())
+                    try {
+                        context.contentResolver.delete(existingUri, null, null)
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun isSyntheticOrNumericName(name: String?): Boolean {
+        if (name.isNullOrBlank()) return true
+        val trimmed = name.trim()
+        val dotIndex = trimmed.lastIndexOf('.')
+        val stem = if (dotIndex > 0) trimmed.substring(0, dotIndex) else trimmed
+        return Regex("""^(?:msv_|video_|image_picker|picker_|scaled_)?\d{4,}$""", RegexOption.IGNORE_CASE)
+            .matches(stem) ||
+            Regex("""^video_\d+$""", RegexOption.IGNORE_CASE).matches(stem)
+    }
+
+    private fun queryMediaStoreNameById(mediaId: String): String? {
+        return try {
+            val projection = arrayOf(MediaStore.Video.Media.DISPLAY_NAME)
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${MediaStore.Video.Media._ID} = ?",
+                arrayOf(mediaId),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                    if (col >= 0) cursor.getString(col) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryMediaStoreNameBySize(sizeBytes: Long): String? {
+        if (sizeBytes <= 0) return null
+        return try {
+            val projection = arrayOf(MediaStore.Video.Media.DISPLAY_NAME)
+            val candidates = linkedSetOf<String>()
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${MediaStore.Video.Media.SIZE} = ?",
+                arrayOf(sizeBytes.toString()),
+                null
+            )?.use { cursor ->
+                val col = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                while (cursor.moveToNext() && col >= 0) {
+                    val value = cursor.getString(col)
+                    if (!value.isNullOrBlank() && !isSyntheticOrNumericName(value)) {
+                        candidates.add(value)
+                    }
+                }
+            }
+            if (candidates.size == 1) candidates.first() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveDisplayNameInternal(pathOrUri: String, preferredName: String?): String? {
+        if (!preferredName.isNullOrBlank() && !isSyntheticOrNumericName(preferredName)) {
+            return preferredName.trim()
+        }
+
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            var openableName: String? = null
+            var openableSize = -1L
+            try {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) openableName = cursor.getString(nameIdx)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) openableSize = cursor.getLong(sizeIdx)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            if (!openableName.isNullOrBlank() && !isSyntheticOrNumericName(openableName)) {
+                return openableName
+            }
+
+            // Try MediaStore ID embedded in Photo Picker or MediaDocumentsProvider URIs
+            val lastSeg = uri.lastPathSegment ?: ""
+            val colonDigits = Regex("""\b(\d{4,})$""").find(lastSeg)?.groupValues?.get(1)
+                ?: openableName?.let {
+                    Regex("""^(\d{4,})(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE).find(it.trim())?.groupValues?.get(1)
+                }
+            if (colonDigits != null) {
+                val realName = queryMediaStoreNameById(colonDigits)
+                if (!realName.isNullOrBlank() && !isSyntheticOrNumericName(realName)) {
+                    return realName
+                }
+            }
+
+            if (openableSize > 0) {
+                val bySize = queryMediaStoreNameBySize(openableSize)
+                if (!bySize.isNullOrBlank()) {
+                    return bySize
+                }
+            }
+            return openableName ?: preferredName
+        }
+
+        val file = File(pathOrUri)
+        val localName = file.name
+        if (!isSyntheticOrNumericName(localName)) {
+            return localName
+        }
+
+        val dotIndex = localName.lastIndexOf('.')
+        val stem = if (dotIndex > 0) localName.substring(0, dotIndex) else localName
+        val numericId = Regex("""^(\d{4,})$""").find(stem)?.groupValues?.get(1)
+        if (numericId != null) {
+            val byId = queryMediaStoreNameById(numericId)
+            if (!byId.isNullOrBlank() && !isSyntheticOrNumericName(byId)) {
+                return byId
+            }
+        }
+
+        if (file.exists()) {
+            val bySize = queryMediaStoreNameBySize(file.length())
+            if (!bySize.isNullOrBlank()) {
+                return bySize
+            }
+        }
+
+        return preferredName ?: localName
     }
 }
 

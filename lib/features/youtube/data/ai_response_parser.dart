@@ -10,6 +10,7 @@ typedef AiParsedMetadata = ({
   String defaultAudioLanguage,
   String pinnedComment,
   bool containsSyntheticMedia,
+  List<String> detectedMediaNames,
 });
 
 /// Tolerant response parsers for Gemini native and OpenAI-compatible JSON outputs.
@@ -68,6 +69,7 @@ class AiResponseParser {
 
   static AiParsedMetadata _decodeMetadataMap(Map<String, Object?> decoded) {
     final rawTags = decoded['tags'];
+    final rawDetected = decoded['detectedMediaNames'];
     return (
       title: decoded['title']?.toString() ?? '',
       description: decoded['description']?.toString() ?? '',
@@ -80,6 +82,12 @@ class AiResponseParser {
       pinnedComment: decoded['pinnedComment']?.toString() ?? '',
       containsSyntheticMedia:
           decoded['containsSyntheticMedia'] as bool? ?? false,
+      detectedMediaNames: rawDetected is List
+          ? rawDetected
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+          : const [],
     );
   }
 }

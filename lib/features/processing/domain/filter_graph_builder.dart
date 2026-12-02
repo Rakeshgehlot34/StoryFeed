@@ -58,6 +58,7 @@ class FilterGraphBuilder {
     required bool cropToFill,
     int rotationDegrees = 0,
     double sar = 1.0,
+    int videoStreamIndex = 0,
     VerticalPosition verticalPosition = VerticalPosition.center,
     double verticalOffsetFraction = 0.0,
     String? overlayPngPath,
@@ -66,6 +67,8 @@ class FilterGraphBuilder {
   }) {
     final cw = canvasSpec.width;
     final ch = canvasSpec.height;
+    final videoInTag = videoStreamIndex <= 0 ? '0:v' : '0:v:$videoStreamIndex';
+    final unknownSourceDims = sourceWidth <= 0 || sourceHeight <= 0;
 
     final fitLayout = FitLayout.calculate(
       sourceWidth: sourceWidth,
@@ -87,8 +90,8 @@ class FilterGraphBuilder {
       final cropFilter =
           'scale=$cw:$ch:force_original_aspect_ratio=increase,crop=$cw:$ch,setsar=1';
       return _attachOverlayIfNeeded(
+        videoInTag: videoInTag,
         baseVideoFilter: cropFilter,
-        isComplex: false,
         additionalInputs: additionalInputs,
         nextInputIndex: nextInputIndex,
         overlayPngPath: overlayPngPath,
@@ -99,11 +102,30 @@ class FilterGraphBuilder {
     }
 
     // Case 2: Source already matches canvas aspect ratio (no letterbox/pillarbox needed)
-    if (fitLayout.isMatchesAspect && backgroundSpec is! ImageBackgroundSpec) {
+    if (!unknownSourceDims &&
+        fitLayout.isMatchesAspect &&
+        backgroundSpec is! ImageBackgroundSpec) {
       final fitFilter = 'scale=$cw:$ch,setsar=1';
       return _attachOverlayIfNeeded(
+        videoInTag: videoInTag,
         baseVideoFilter: fitFilter,
-        isComplex: false,
+        additionalInputs: additionalInputs,
+        nextInputIndex: nextInputIndex,
+        overlayPngPath: overlayPngPath,
+        displayWholeClip: displayWholeClip,
+        displayDurationSeconds: displayDurationSeconds,
+        fitLayout: fitLayout,
+      );
+    }
+
+    // Fallback guard when metadata probe lacked source dimensions: never stretch.
+    if (unknownSourceDims && backgroundSpec is SolidColorBackgroundSpec) {
+      final hexColor = _formatFFmpegHexColor(backgroundSpec.colorValue);
+      final safeFitFilter =
+          'scale=$cw:$ch:force_original_aspect_ratio=decrease,pad=$cw:$ch:(ow-iw)/2:(oh-ih)/2:color=$hexColor,setsar=1';
+      return _attachOverlayIfNeeded(
+        videoInTag: videoInTag,
+        baseVideoFilter: safeFitFilter,
         additionalInputs: additionalInputs,
         nextInputIndex: nextInputIndex,
         overlayPngPath: overlayPngPath,
@@ -119,8 +141,8 @@ class FilterGraphBuilder {
         final hexColor = _formatFFmpegHexColor(colorValue);
         final padFilter = fitLayout.ffmpegPadFilter(hexColor);
         return _attachOverlayIfNeeded(
+          videoInTag: videoInTag,
           baseVideoFilter: padFilter,
-          isComplex: false,
           additionalInputs: additionalInputs,
           nextInputIndex: nextInputIndex,
           overlayPngPath: overlayPngPath,
@@ -133,11 +155,17 @@ class FilterGraphBuilder {
         // High-performance downscaled background blur centered at canvas
         final tinyW = (cw / 10).round().clamp(64, 160);
         final tinyH = (ch / 10).round().clamp(96, 256);
+        final fgScaleExpr = unknownSourceDims
+            ? 'scale=$cw:$ch:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2'
+            : 'scale=${fitLayout.width}:${fitLayout.height}';
+        final fgOverlayPos = unknownSourceDims
+            ? '(W-w)/2:(H-h)/2'
+            : '${fitLayout.x}:${fitLayout.y}';
         final blurComplex =
-            '[0:v]scale=$tinyW:$tinyH:force_original_aspect_ratio=increase,crop=$tinyW:$tinyH,'
+            '[$videoInTag]scale=$tinyW:$tinyH:force_original_aspect_ratio=increase,crop=$tinyW:$tinyH,'
             'boxblur=5:1,scale=$cw:$ch:flags=bicubic[bg];'
-            '[0:v]scale=${fitLayout.width}:${fitLayout.height}[fg];'
-            '[bg][fg]overlay=${fitLayout.x}:${fitLayout.y},setsar=1[v_base]';
+            '[$videoInTag]$fgScaleExpr[fg];'
+            '[bg][fg]overlay=$fgOverlayPos,setsar=1[v_base]';
 
         return _attachOverlayToComplex(
           baseFilterComplex: blurComplex,
@@ -154,10 +182,16 @@ class FilterGraphBuilder {
         final bgInputIdx = nextInputIndex++;
         additionalInputs.addAll(['-loop', '1', '-i', imagePath]);
 
+        final fgScaleExpr = unknownSourceDims
+            ? 'scale=$cw:$ch:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2'
+            : 'scale=${fitLayout.width}:${fitLayout.height}';
+        final fgOverlayPos = unknownSourceDims
+            ? '(W-w)/2:(H-h)/2'
+            : '${fitLayout.x}:${fitLayout.y}';
         final imageComplex =
             '[$bgInputIdx:v]scale=$cw:$ch:force_original_aspect_ratio=increase,crop=$cw:$ch[bg];'
-            '[0:v]scale=${fitLayout.width}:${fitLayout.height}[fg];'
-            '[bg][fg]overlay=${fitLayout.x}:${fitLayout.y}:shortest=1,setsar=1[v_base]';
+            '[$videoInTag]$fgScaleExpr[fg];'
+            '[bg][fg]overlay=$fgOverlayPos:shortest=1,setsar=1[v_base]';
 
         return _attachOverlayToComplex(
           baseFilterComplex: imageComplex,
@@ -173,8 +207,8 @@ class FilterGraphBuilder {
   }
 
   static FilterGraphResult _attachOverlayIfNeeded({
+    required String videoInTag,
     required String baseVideoFilter,
-    required bool isComplex,
     required List<String> additionalInputs,
     required int nextInputIndex,
     String? overlayPngPath,
@@ -186,7 +220,7 @@ class FilterGraphBuilder {
       return FilterGraphResult(
         additionalInputArgs: additionalInputs,
         simpleFilter: baseVideoFilter,
-        outputVideoMap: '0:v',
+        outputVideoMap: videoInTag == '0:v' ? '0:v:0' : videoInTag,
         fitLayout: fitLayout,
       );
     }
@@ -198,9 +232,8 @@ class FilterGraphBuilder {
         ? ''
         : ':enable=\'between(t,0,${displayDurationSeconds.toStringAsFixed(2)})\'';
 
-    final filterComplex = '[0:v]$baseVideoFilter[v_base];'
-        '[$overlayInputIdx:v]scale=in_w:in_h[ov];'
-        '[v_base][ov]overlay=0:0$timingClause[outv]';
+    final filterComplex = '[$videoInTag]$baseVideoFilter[v_base];'
+        '[v_base][$overlayInputIdx:v]overlay=0:0$timingClause[outv]';
 
     return FilterGraphResult(
       additionalInputArgs: additionalInputs,
@@ -240,8 +273,7 @@ class FilterGraphBuilder {
         : ':enable=\'between(t,0,${displayDurationSeconds.toStringAsFixed(2)})\'';
 
     final fullComplex = '$baseFilterComplex;'
-        '[$overlayInputIdx:v]scale=in_w:in_h[ov];'
-        '$baseVideoOutputTag[ov]overlay=0:0$timingClause[outv]';
+        '$baseVideoOutputTag[$overlayInputIdx:v]overlay=0:0$timingClause[outv]';
 
     return FilterGraphResult(
       additionalInputArgs: additionalInputs,

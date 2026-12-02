@@ -11,10 +11,15 @@ class YouTubePublishState {
   final String playlistId;
   final String playlistUrl;
   final bool isConnecting;
+  final bool isLoadingSource;
+  final String loadedSourceTitle;
   final bool isTestingAi;
   final ({bool ok, String message})? aiTestResult;
   final bool isGeneratingAi;
   final bool isUploading;
+  final bool isPaused;
+  final bool pauseRequested;
+  final int? pausedListIndex;
   final int? activeUploadPartIndex;
   final double activeUploadProgress;
   final int? failedPartIndex;
@@ -31,10 +36,15 @@ class YouTubePublishState {
     this.playlistId = '',
     this.playlistUrl = '',
     this.isConnecting = false,
+    this.isLoadingSource = false,
+    this.loadedSourceTitle = '',
     this.isTestingAi = false,
     this.aiTestResult,
     this.isGeneratingAi = false,
     this.isUploading = false,
+    this.isPaused = false,
+    this.pauseRequested = false,
+    this.pausedListIndex,
     this.activeUploadPartIndex,
     this.activeUploadProgress = 0.0,
     this.failedPartIndex,
@@ -57,10 +67,15 @@ class YouTubePublishState {
     String? playlistId,
     String? playlistUrl,
     bool? isConnecting,
+    bool? isLoadingSource,
+    String? loadedSourceTitle,
     bool? isTestingAi,
     ({bool ok, String message})? Function()? aiTestResult,
     bool? isGeneratingAi,
     bool? isUploading,
+    bool? isPaused,
+    bool? pauseRequested,
+    int? Function()? pausedListIndex,
     int? Function()? activeUploadPartIndex,
     double? activeUploadProgress,
     int? Function()? failedPartIndex,
@@ -77,10 +92,16 @@ class YouTubePublishState {
       playlistId: playlistId ?? this.playlistId,
       playlistUrl: playlistUrl ?? this.playlistUrl,
       isConnecting: isConnecting ?? this.isConnecting,
+      isLoadingSource: isLoadingSource ?? this.isLoadingSource,
+      loadedSourceTitle: loadedSourceTitle ?? this.loadedSourceTitle,
       isTestingAi: isTestingAi ?? this.isTestingAi,
       aiTestResult: aiTestResult != null ? aiTestResult() : this.aiTestResult,
       isGeneratingAi: isGeneratingAi ?? this.isGeneratingAi,
       isUploading: isUploading ?? this.isUploading,
+      isPaused: isPaused ?? this.isPaused,
+      pauseRequested: pauseRequested ?? this.pauseRequested,
+      pausedListIndex:
+          pausedListIndex != null ? pausedListIndex() : this.pausedListIndex,
       activeUploadPartIndex: activeUploadPartIndex != null
           ? activeUploadPartIndex()
           : this.activeUploadPartIndex,

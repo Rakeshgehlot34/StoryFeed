@@ -18,6 +18,13 @@
 -dontwarn com.google.android.play.core.**
 
 # FFmpegKit JNI & Native Bridge preservation
+-keep class com.antonkarpenko.ffmpegkit.** { *; }
+-keep interface com.antonkarpenko.ffmpegkit.** { *; }
+-keepclassmembers class com.antonkarpenko.ffmpegkit.** {
+    native <methods>;
+    *;
+}
+-dontwarn com.antonkarpenko.ffmpegkit.**
 -keep class com.arthenica.ffmpegkit.** { *; }
 -keep interface com.arthenica.ffmpegkit.** { *; }
 -keepclassmembers class com.arthenica.ffmpegkit.** {

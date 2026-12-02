@@ -96,12 +96,14 @@ class StorageBridge {
     required String treeUri,
     required String fileName,
     String mimeType = 'video/mp4',
+    bool overwrite = false,
   }) async {
     final result = await _channel.invokeMethod<String>('writeClipToSaf', {
       'tempFilePath': tempFilePath,
       'treeUri': treeUri,
       'fileName': fileName,
       'mimeType': mimeType,
+      'overwrite': overwrite,
     });
     if (result == null || result.isEmpty) {
       throw Exception('Native SAF write returned empty URI');
@@ -115,6 +117,7 @@ class StorageBridge {
     String relativePath = 'Movies/StoryFeed',
     required String fileName,
     String mimeType = 'video/mp4',
+    bool overwrite = false,
   }) async {
     final result = await _channel.invokeMethod<String>(
       'writeClipToMediaStore',
@@ -123,6 +126,7 @@ class StorageBridge {
         'relativePath': relativePath,
         'fileName': fileName,
         'mimeType': mimeType,
+        'overwrite': overwrite,
       },
     );
     if (result == null || result.isEmpty) {
@@ -141,6 +145,27 @@ class StorageBridge {
       return bytes ?? 1024 * 1024 * 1024;
     } catch (_) {
       return 1024 * 1024 * 1024;
+    }
+  }
+
+  /// Resolves the original user-visible display name for a content:// URI or
+  /// Photo Picker cached file path on Android (preserving dots and non-ID names).
+  static Future<String?> resolveMediaDisplayName({
+    required String pathOrUri,
+    String? preferredName,
+  }) async {
+    if (!Platform.isAndroid) return preferredName;
+    try {
+      final res = await _channel.invokeMethod<String>(
+        'resolveMediaDisplayName',
+        {'pathOrUri': pathOrUri, 'preferredName': preferredName},
+      );
+      if (res != null && res.trim().isNotEmpty) {
+        return res.trim();
+      }
+      return preferredName;
+    } catch (_) {
+      return preferredName;
     }
   }
 
@@ -195,6 +220,86 @@ class StorageBridge {
       return res ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Lists video files stored inside a user-selected SAF tree URI.
+  static Future<List<Map<String, Object?>>> listSafVideos(
+    String treeUri,
+  ) async {
+    if (!Platform.isAndroid || treeUri.isEmpty) return const [];
+    try {
+      final res = await _channel.invokeMethod<List<Object?>>(
+        'listSafVideos',
+        {'treeUri': treeUri},
+      );
+      if (res == null) return const [];
+      return [
+        for (final entry in res)
+          if (entry is Map) Map<String, Object?>.from(entry),
+      ];
+    } catch (e) {
+      AppLogger.warning('listSafVideos failed: $e');
+      return const [];
+    }
+  }
+
+  /// Lists device MediaStore video folders (e.g. Movies/StoryFeed/Title, Download/Title).
+  static Future<List<Map<String, Object?>>> listMediaStoreVideoFolders() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final res = await _channel.invokeMethod<List<Object?>>(
+        'listMediaStoreVideoFolders',
+      );
+      if (res == null) return const [];
+      return [
+        for (final entry in res)
+          if (entry is Map) Map<String, Object?>.from(entry),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Lists videos inside a specific Android MediaStore RELATIVE_PATH folder.
+  static Future<List<Map<String, Object?>>> listMediaStoreVideosInFolder(
+    String relativePath,
+  ) async {
+    if (!Platform.isAndroid || relativePath.isEmpty) return const [];
+    try {
+      final res = await _channel.invokeMethod<List<Object?>>(
+        'listMediaStoreVideosInFolder',
+        {'relativePath': relativePath},
+      );
+      if (res == null) return const [];
+      return [
+        for (final entry in res)
+          if (entry is Map) Map<String, Object?>.from(entry),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Fast native video header probe (exact millisecond duration and rotation-aware dimensions).
+  static Future<({int durationMs, int width, int height})?> probeMediaHeader(
+    String pathOrUri,
+  ) async {
+    if (!Platform.isAndroid || pathOrUri.isEmpty) return null;
+    try {
+      final raw = await _channel.invokeMethod<Object?>(
+        'probeMediaHeader',
+        {'pathOrUri': pathOrUri},
+      );
+      if (raw is! Map) return null;
+      final map = Map<String, Object?>.from(raw);
+      return (
+        durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+        width: (map['width'] as num?)?.toInt() ?? 0,
+        height: (map['height'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
     }
   }
 }

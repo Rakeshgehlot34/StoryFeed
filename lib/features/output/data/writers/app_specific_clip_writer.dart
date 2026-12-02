@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../../core/errors/app_exception.dart';
 import '../../../../core/logger/app_logger.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/storage_bridge.dart';
 import '../../../../core/utils/storage_utils.dart';
 import '../../domain/clip_writer.dart';
@@ -70,8 +71,8 @@ class AppSpecificClipWriter implements ClipWriter {
   }
 
   String _resolveSuffixPath(String dir, String originalName) {
-    final base = p.basenameWithoutExtension(originalName);
-    final ext = p.extension(originalName);
+    final base = Formatters.stripVideoExtension(originalName);
+    final ext = base == originalName ? '.mp4' : p.extension(originalName);
     var index = 1;
     while (File(p.join(dir, '${base}_$index$ext')).existsSync()) {
       index++;

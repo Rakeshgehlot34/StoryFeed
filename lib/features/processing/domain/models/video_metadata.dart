@@ -10,6 +10,8 @@ class VideoMetadata {
   final bool hasAudio;
   final int rotation;
   final double sar;
+  final int videoStreamIndex;
+  final int defaultAudioIndex;
 
   const VideoMetadata({
     required this.duration,
@@ -22,6 +24,8 @@ class VideoMetadata {
     this.hasAudio = true,
     this.rotation = 0,
     this.sar = 1.0,
+    this.videoStreamIndex = 0,
+    this.defaultAudioIndex = 0,
   });
 
   /// Display width accounting for rotation and pixel aspect ratio.

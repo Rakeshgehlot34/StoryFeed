@@ -138,12 +138,24 @@ class YouTubeCredentialsStore {
     final rawAiKey = prefs.getString(AppConstants.prefKeyAiApiKey) ?? '';
     final legacyGemini =
         prefs.getString(AppConstants.prefKeyGeminiApiKey) ?? '';
+    final parsedKeys = _readGeminiKeysList(prefs);
+    final keyStates = _readGeminiKeyStates(prefs);
     final effectiveKey = rawAiKey.isNotEmpty
         ? rawAiKey
-        : (provider == YouTubeAiProvider.gemini ? legacyGemini : '');
+        : (provider == YouTubeAiProvider.gemini
+            ? (parsedKeys.isNotEmpty ? parsedKeys.first : legacyGemini)
+            : '');
+    final geminiKeys = provider == YouTubeAiProvider.gemini
+        ? GeminiKeyPoolHelper.mergeKeys(
+            parsedKeys,
+            effectiveKey.isNotEmpty ? effectiveKey : legacyGemini,
+          )
+        : const <String>[];
     return YouTubeAiSettings(
       provider: provider,
       apiKey: effectiveKey,
+      apiKeys: geminiKeys,
+      geminiKeyStates: keyStates,
       baseUrl: prefs.getString(AppConstants.prefKeyAiBaseUrl) ?? '',
       model: prefs.getString(AppConstants.prefKeyAiModel) ?? '',
       accountLabel: prefs.getString(AppConstants.prefKeyAiAccountLabel) ?? '',
@@ -156,7 +168,14 @@ class YouTubeCredentialsStore {
       AppConstants.prefKeyAiProvider,
       settings.provider.name,
     );
-    await prefs.setString(AppConstants.prefKeyAiApiKey, settings.apiKey.trim());
+    final mergedGemini = settings.provider == YouTubeAiProvider.gemini
+        ? GeminiKeyPoolHelper.mergeKeys(settings.apiKeys, settings.apiKey)
+        : <String>[];
+    final singleKey = settings.provider == YouTubeAiProvider.gemini
+        ? (mergedGemini.isNotEmpty ? mergedGemini.first : '')
+        : settings.apiKey.trim();
+
+    await prefs.setString(AppConstants.prefKeyAiApiKey, singleKey);
     await prefs.setString(
       AppConstants.prefKeyAiBaseUrl,
       settings.baseUrl.trim(),
@@ -166,13 +185,73 @@ class YouTubeCredentialsStore {
       AppConstants.prefKeyAiAccountLabel,
       settings.accountLabel.trim(),
     );
-    if (settings.provider == YouTubeAiProvider.gemini &&
-        settings.apiKey.trim().isNotEmpty) {
+    if (settings.provider == YouTubeAiProvider.gemini) {
+      await prefs.setString(AppConstants.prefKeyGeminiApiKey, singleKey);
       await prefs.setString(
-        AppConstants.prefKeyGeminiApiKey,
-        settings.apiKey.trim(),
+        AppConstants.prefKeyGeminiApiKeys,
+        jsonEncode(mergedGemini),
+      );
+      final filteredStates = <String, Object?>{
+        for (final k in mergedGemini)
+          if (settings.geminiKeyStates[k] != null)
+            k: settings.geminiKeyStates[k]!.toJson(),
+      };
+      await prefs.setString(
+        AppConstants.prefKeyGeminiKeyStates,
+        jsonEncode(filteredStates),
       );
     }
+  }
+
+  Future<void> saveGeminiKeyStates(Map<String, GeminiKeyState> states) async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawMap = <String, Object?>{
+      for (final e in states.entries) e.key: e.value.toJson(),
+    };
+    await prefs.setString(
+      AppConstants.prefKeyGeminiKeyStates,
+      jsonEncode(rawMap),
+    );
+  }
+
+  Future<void> resetGeminiKeyStates() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppConstants.prefKeyGeminiKeyStates);
+  }
+
+  List<String> _readGeminiKeysList(SharedPreferences prefs) {
+    final raw = prefs.getString(AppConstants.prefKeyGeminiApiKeys);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return GeminiKeyPoolHelper.mergeKeys(
+          decoded.map((e) => e.toString()).toList(),
+          '',
+        );
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Map<String, GeminiKeyState> _readGeminiKeyStates(SharedPreferences prefs) {
+    final raw = prefs.getString(AppConstants.prefKeyGeminiKeyStates);
+    if (raw == null || raw.trim().isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final out = <String, GeminiKeyState>{};
+        for (final entry in decoded.entries) {
+          if (entry.value is Map) {
+            out[entry.key.toString()] = GeminiKeyState.fromJson(
+              Map<String, Object?>.from(entry.value as Map),
+            );
+          }
+        }
+        return out;
+      }
+    } catch (_) {}
+    return const {};
   }
 
   Future<void> saveAll({

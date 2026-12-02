@@ -33,6 +33,7 @@ class ExportForegroundService : Service() {
         const val EXTRA_MESSAGE = "extra_message"
         const val EXTRA_PROGRESS = "extra_progress" // 0 to 100
 
+        @Volatile
         var isRunning = false
             private set
 
@@ -43,31 +44,74 @@ class ExportForegroundService : Service() {
                 putExtra(EXTRA_MESSAGE, message)
                 putExtra(EXTRA_PROGRESS, progress)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
+                // Ignore background FGS start restrictions if process was backgrounded
             }
         }
 
         fun showCompleted(context: Context, title: String, message: String) {
-            val intent = Intent(context, ExportForegroundService::class.java).apply {
-                action = ACTION_SHOW_COMPLETED
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_MESSAGE, message)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            try {
+                ensureNotificationChannel(context)
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra("route", "/results")
+                }
+                val contentPendingIntent = if (launchIntent != null) {
+                    PendingIntent.getActivity(
+                        context,
+                        2,
+                        launchIntent,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                    )
+                } else {
+                    null
+                }
+
+                val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setSmallIcon(android.R.drawable.ic_media_play)
+                    .setAutoCancel(true)
+                    .setOngoing(false)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                if (contentPendingIntent != null) {
+                    builder.setContentIntent(contentPendingIntent)
+                }
+
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notificationManager.notify(COMPLETED_NOTIFICATION_ID, builder.build())
+            } catch (_: Exception) {}
+            stop(context)
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, ExportForegroundService::class.java).apply {
-                action = ACTION_STOP
+            if (!isRunning) return
+            try {
+                context.stopService(Intent(context, ExportForegroundService::class.java))
+            } catch (_: Exception) {}
+        }
+
+        private fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Video Exporting Service",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Shows progress during video splitting and encoding"
+                    setShowBadge(false)
+                }
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notificationManager.createNotificationChannel(channel)
             }
-            context.startService(intent)
         }
     }
 
@@ -81,7 +125,7 @@ class ExportForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
 
-        if (action == ACTION_STOP) {
+        if (intent == null || action == ACTION_STOP) {
             stopForegroundService()
             return START_NOT_STICKY
         }
@@ -96,14 +140,17 @@ class ExportForegroundService : Service() {
         if (action == ACTION_SHOW_COMPLETED) {
             val title = intent.getStringExtra(EXTRA_TITLE) ?: "Export Complete"
             val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "All clips exported successfully."
+            if (!isRunning) {
+                startForegroundWithType(buildNotification(title, message, 100))
+            }
             showCompletionNotification(title, message)
             stopForegroundService()
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Exporting YouTube Shorts"
-        val message = intent?.getStringExtra(EXTRA_MESSAGE) ?: "Processing video clips..."
-        val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Exporting YouTube Shorts"
+        val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "Processing video clips..."
+        val progress = intent.getIntExtra(EXTRA_PROGRESS, 0)
 
         val notification = buildNotification(title, message, progress)
 
@@ -117,7 +164,7 @@ class ExportForegroundService : Service() {
             notificationManager.notify(NOTIFICATION_ID, notification)
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun acquireWakeLock() {

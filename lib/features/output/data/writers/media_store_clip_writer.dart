@@ -53,6 +53,7 @@ class MediaStoreClipWriter implements ClipWriter {
         relativePath: relativePath,
         fileName: fileName,
         mimeType: 'video/mp4',
+        overwrite: duplicateHandling == DuplicateHandling.overwrite,
       );
 
       AppLogger.info(

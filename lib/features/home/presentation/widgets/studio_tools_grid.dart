@@ -86,6 +86,14 @@ class StudioToolsGrid extends StatelessWidget {
       route: AppRoutes.merge,
       tag: 'Multi-Joiner',
     ),
+    StudioToolItem(
+      id: 'youtube',
+      title: 'YouTube & AI Publish',
+      description: 'Upload any video or folder with AI Title, Tags & Schedule',
+      icon: Icons.rocket_launch_rounded,
+      route: AppRoutes.youtubePublish,
+      tag: 'No Split SEO',
+    ),
   ];
 
   @override
@@ -108,7 +116,7 @@ class StudioToolsGrid extends StatelessWidget {
               ),
             ),
             Text(
-              '7 On-Device Tools',
+              '8 On-Device Tools',
               style: theme.textTheme.labelMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -158,7 +166,10 @@ class StudioToolsGrid extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: AppTokens.borderRadiusLg,
-        onTap: () => context.push(tool.route),
+        onTap: () => context.push(
+          tool.route,
+          extra: tool.id == 'youtube' ? const {'directUpload': true} : null,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(AppTokens.spaceMd),
           child: Column(

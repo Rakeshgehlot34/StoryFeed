@@ -92,13 +92,44 @@ class Formatters {
     return '${size.toStringAsFixed(clampedIndex == 0 ? 0 : 1)} ${suffixes[clampedIndex]}';
   }
 
+  static const Set<String> _knownVideoExtensions = {
+    'mp4',
+    'mkv',
+    'mov',
+    'avi',
+    'webm',
+    'm4v',
+    '3gp',
+    'flv',
+    'wmv',
+    'ts',
+    'mts',
+    'm2ts',
+    'mpg',
+    'mpeg',
+  };
+
+  /// Strips a trailing known video container extension from [name] while
+  /// preserving internal dots such as codecs or titles (`5.1`, `1080p`).
+  static String stripVideoExtension(String name) {
+    final trimmed = name.trim();
+    final lastDot = trimmed.lastIndexOf('.');
+    if (lastDot <= 0 || lastDot >= trimmed.length - 1) {
+      return trimmed;
+    }
+    final ext = trimmed.substring(lastDot + 1).toLowerCase();
+    if (_knownVideoExtensions.contains(ext)) {
+      return trimmed.substring(0, lastDot);
+    }
+    return trimmed;
+  }
+
   /// Sanitizes a raw file name to prevent illegal filesystem characters.
   static String sanitizeFileName(String name) {
-    var cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    // Remove trailing extension if present in base name
-    if (cleaned.contains('.')) {
-      cleaned = cleaned.substring(0, cleaned.lastIndexOf('.'));
-    }
+    var cleaned = stripVideoExtension(
+      name,
+    ).replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    cleaned = cleaned.replaceAll(RegExp(r'^[\.\s]+|[\.\s]+$'), '');
     return cleaned.isEmpty ? 'video' : cleaned;
   }
 

@@ -125,6 +125,18 @@ class DashboardScreen extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: AppTokens.spaceLg),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.tonalIcon(
+            icon: const Icon(Icons.rocket_launch_outlined, size: 18),
+            label: const Text('Upload / Schedule to YouTube (No Split)'),
+            onPressed: () => context.push(
+              AppRoutes.youtubePublish,
+              extra: const {'directUpload': true},
+            ),
+          ),
+        ),
+        const SizedBox(height: AppTokens.spaceMd),
         const StudioToolsGrid(),
         if (state.hasUnfinishedPlan && state.unfinishedVideoName != null) ...[
           const SizedBox(height: AppTokens.spaceXl),

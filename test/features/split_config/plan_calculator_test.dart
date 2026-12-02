@@ -446,5 +446,104 @@ void main() {
         );
       },
     );
+
+    test(
+      '180s Shorts target applies 1.0s default safety margin (179.0s effective max)',
+      () {
+        final plan = PlanCalculator.generateAutoPlan(
+          trimRange: const TrimRange(startSeconds: 0.0, endSeconds: 537.0),
+          targetClipDurationSeconds: 180,
+          mergeShortTrailingClip: true,
+          baseName: baseName,
+          canvasSpec: canvas,
+          backgroundSpec: bg,
+          overlaySpec: overlay,
+          cropToFill: false,
+          sourceDurationSeconds: 537.0,
+        );
+
+        expect(plan.totalParts, equals(3));
+        for (final item in plan.items) {
+          expect(item.durationSeconds, equals(179.0));
+        }
+
+        // Exact 540s input leaves a 3.0s remainder (cannot merge into 179.0s without exceeding 179.0s)
+        final plan540 = PlanCalculator.generateAutoPlan(
+          trimRange: const TrimRange(startSeconds: 0.0, endSeconds: 540.0),
+          targetClipDurationSeconds: 180,
+          mergeShortTrailingClip: true,
+          baseName: baseName,
+          canvasSpec: canvas,
+          backgroundSpec: bg,
+          overlaySpec: overlay,
+          cropToFill: false,
+          sourceDurationSeconds: 540.0,
+        );
+        expect(plan540.totalParts, equals(4));
+        for (var i = 0; i < plan540.items.length - 1; i++) {
+          expect(
+            plan540.items[i].endSeconds,
+            equals(plan540.items[i + 1].startSeconds),
+          );
+          expect(plan540.items[i].durationSeconds, lessThanOrEqualTo(179.0));
+        }
+        expect(plan540.items.last.durationSeconds, equals(3.0));
+        expect(() => PlanValidator.validatePlan(plan540), returnsNormally);
+      },
+    );
+
+    test(
+      '180s Shorts supports explicit zero margin override and adjusts < 1.0s unmerged remainder',
+      () {
+        final noMarginPlan = PlanCalculator.generateAutoPlan(
+          trimRange: const TrimRange(startSeconds: 0.0, endSeconds: 360.0),
+          targetClipDurationSeconds: 180,
+          mergeShortTrailingClip: true,
+          baseName: baseName,
+          canvasSpec: canvas,
+          backgroundSpec: bg,
+          overlaySpec: overlay,
+          cropToFill: false,
+          sourceDurationSeconds: 360.0,
+          shortsMarginSeconds: 0.0,
+        );
+        expect(noMarginPlan.totalParts, equals(2));
+        expect(noMarginPlan.items.first.durationSeconds, equals(180.0));
+
+        // 358.4s unmerged would yield 179 + 179 + 0.4s -> borrows to make trailing clip 1.0s
+        final adjustedPlan = PlanCalculator.generateAutoPlan(
+          trimRange: const TrimRange(startSeconds: 0.0, endSeconds: 358.4),
+          targetClipDurationSeconds: 180,
+          mergeShortTrailingClip: false,
+          baseName: baseName,
+          canvasSpec: canvas,
+          backgroundSpec: bg,
+          overlaySpec: overlay,
+          cropToFill: false,
+          sourceDurationSeconds: 358.4,
+        );
+        expect(adjustedPlan.totalParts, equals(3));
+        expect(adjustedPlan.items.last.durationSeconds, equals(1.0));
+        expect(
+          adjustedPlan.items[1].endSeconds,
+          equals(adjustedPlan.items.last.startSeconds),
+        );
+      },
+    );
+
+    test(
+      'ClipSegment.calculateSegments(targetClipDurationSeconds: 180) defaults to 179.0s',
+      () {
+        final segments = ClipSegment.calculateSegments(
+          totalDurationSeconds: 358.0,
+          targetClipDurationSeconds: 180,
+          mergeShortTrailingClip: true,
+          baseName: baseName,
+        );
+        expect(segments.length, equals(2));
+        expect(segments[0].durationSeconds, equals(179.0));
+        expect(segments[1].durationSeconds, equals(179.0));
+      },
+    );
   });
 }

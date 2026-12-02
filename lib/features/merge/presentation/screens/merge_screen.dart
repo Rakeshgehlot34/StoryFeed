@@ -36,8 +36,16 @@ class _MergeScreenState extends ConsumerState<MergeScreen> {
 
       if (result != null && result.paths.isNotEmpty) {
         final paths = result.paths.whereType<String>().toList();
+        final fileNamesByPath = <String, String>{
+          for (final file in result.files)
+            if (file.path != null && file.name.trim().isNotEmpty)
+              file.path!: file.name,
+        };
         if (paths.isNotEmpty && mounted) {
-          await ref.read(mergeControllerProvider.notifier).addVideos(paths);
+          await ref.read(mergeControllerProvider.notifier).addVideos(
+                paths,
+                fileNamesByPath: fileNamesByPath,
+              );
         }
       }
     } catch (e) {

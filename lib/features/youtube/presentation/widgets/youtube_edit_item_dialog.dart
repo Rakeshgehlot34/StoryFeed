@@ -196,6 +196,24 @@ class _YouTubeEditItemDialogState extends State<YouTubeEditItemDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Container(
+            margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest
+                  .withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              'Length: ${widget.item.formattedDurationWithMs}'
+              '${widget.item.width > 0 && widget.item.height > 0 ? ' • ${widget.item.width}×${widget.item.height}' : ''}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
           YouTubeEditBasicSection(
             titleCtrl: _titleCtrl,
             descCtrl: _descCtrl,

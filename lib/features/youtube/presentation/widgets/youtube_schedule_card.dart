@@ -105,10 +105,21 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildSeriesAndNicheFields(c, isCompact),
-              const SizedBox(height: AppTokens.spaceSm),
+              _buildSwitchTile(
+                title: 'Block Movie & Show Names',
+                subtitle:
+                    'Hides film, series, actor & filenames from AI, titles, descriptions & tags',
+                value: c.excludeMovieNames,
+                onChanged: (v) =>
+                    widget.onCadenceChanged(c.copyWith(excludeMovieNames: v)),
+              ),
+              const SizedBox(height: AppTokens.spaceXs),
               _buildFormatSelector(context, c),
               const SizedBox(height: AppTokens.spaceSm),
-              _buildPublishModeChips(context, c),
+              YouTubePublishModeChips(
+                cadence: c,
+                onCadenceChanged: widget.onCadenceChanged,
+              ),
               if (c.publishMode.isScheduled) ...[
                 YouTubeScheduleTimingRow(
                   cadence: c,
@@ -124,13 +135,9 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
                   onCadenceChanged: widget.onCadenceChanged,
                 ),
               ],
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('Auto-Create & Link Series Playlist'),
-                subtitle: const Text(
-                  'Links Parts 1..N together to boost watch-time',
-                ),
+              _buildSwitchTile(
+                title: 'Auto-Create & Link Series Playlist',
+                subtitle: 'Links Parts 1..N together to boost watch-time',
                 value: c.autoCreatePlaylist,
                 onChanged: (v) =>
                     widget.onCadenceChanged(c.copyWith(autoCreatePlaylist: v)),
@@ -148,11 +155,28 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
     );
   }
 
+  Widget _buildSwitchTile({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) =>
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        title: Text(title),
+        subtitle: Text(subtitle),
+        value: value,
+        onChanged: onChanged,
+      );
+
   Widget _buildSeriesAndNicheFields(ScheduleCadenceConfig c, bool isCompact) {
     final seriesField = TextField(
       controller: _seriesCtrl,
-      decoration: const InputDecoration(
-        labelText: 'Series / Video Title',
+      decoration: InputDecoration(
+        labelText: c.excludeMovieNames
+            ? 'Safe Story Topic (No Movie Names)'
+            : 'Series / Video Title',
         isDense: true,
       ),
       onChanged: (v) => widget.onCadenceChanged(c.copyWith(seriesTitle: v)),
@@ -202,49 +226,6 @@ class _YouTubeScheduleCardState extends State<YouTubeScheduleCard> {
         Text(
           'Auto detects vertical/square <=180s as #Shorts and landscape/longform as Standard Video.',
           style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPublishModeChips(BuildContext context, ScheduleCadenceConfig c) {
-    const orderedModes = [
-      YouTubePublishMode.dailySlots,
-      YouTubePublishMode.interval,
-      YouTubePublishMode.publicNow,
-      YouTubePublishMode.unlistedNow,
-      YouTubePublishMode.privateDraft,
-    ];
-    final tzName = DateTime.now().timeZoneName;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: AppTokens.spaceSm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              'Publish Visibility & Schedule',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-            Text(
-              '($tzName)',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.spaceXs),
-        Wrap(
-          spacing: AppTokens.spaceXs,
-          runSpacing: AppTokens.spaceXs,
-          children: orderedModes.map((m) {
-            return ChoiceChip(
-              label: Text(m.label),
-              selected: c.publishMode == m,
-              onSelected: (_) =>
-                  widget.onCadenceChanged(c.copyWith(publishMode: m)),
-            );
-          }).toList(),
         ),
       ],
     );

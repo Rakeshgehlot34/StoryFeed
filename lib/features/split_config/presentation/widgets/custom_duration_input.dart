@@ -147,7 +147,7 @@ class _CustomDurationInputState extends State<CustomDurationInput> {
                   ),
                 ),
                 Text(
-                  'Max 180s (3:00)',
+                  'Max 180s (179s safe Shorts cap)',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: colorScheme.outline,
                   ),

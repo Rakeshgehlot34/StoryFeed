@@ -26,6 +26,8 @@ class PlanCalculator {
     required double sourceDurationSeconds,
     double trailingThresholdSeconds =
         AppConstants.trailingClipMergeThresholdSeconds,
+    double shortsMarginSeconds =
+        AppConstants.defaultShortsDurationMarginSeconds,
     VerticalPosition verticalPosition = VerticalPosition.center,
     double verticalOffsetFraction = 0.0,
     SinglePartFileNameMode singlePartFileNameMode =
@@ -33,12 +35,15 @@ class PlanCalculator {
   }) {
     PlanValidator.validateTrimRange(trimRange, sourceDurationSeconds);
 
+    final safeMargin = shortsMarginSeconds.clamp(0.0, 5.0);
+    final effectiveCap =
+        (AppConstants.maxClipDurationSeconds - safeMargin).clamp(
+      AppConstants.minClipDurationSeconds.toDouble(),
+      AppConstants.maxClipDurationSeconds.toDouble(),
+    );
     final target = targetClipDurationSeconds
-        .clamp(
-          AppConstants.minClipDurationSeconds,
-          AppConstants.maxClipDurationSeconds,
-        )
-        .toDouble();
+        .toDouble()
+        .clamp(AppConstants.minClipDurationSeconds.toDouble(), effectiveCap);
 
     final trimDuration = trimRange.durationSeconds;
     final trimStart = trimRange.startSeconds;
@@ -52,9 +57,8 @@ class PlanCalculator {
       final fullClipCount = (trimDuration / target).floor();
       final remainder = trimDuration - (fullClipCount * target);
 
-      // Trailing remainder can only be merged if it doesn't violate the 180s hard cap
-      final canMergeWithoutExceedingCap =
-          (target + remainder) <= AppConstants.maxClipDurationSeconds;
+      // Trailing remainder can only be merged if it stays under the effective Shorts cap
+      final canMergeWithoutExceedingCap = (target + remainder) <= effectiveCap;
       final shouldMerge = mergeShortTrailingClip &&
           remainder > 0.05 &&
           remainder < trailingThresholdSeconds &&
@@ -75,8 +79,22 @@ class PlanCalculator {
       }
 
       if (remainder > 0.05 && !shouldMerge) {
-        final start = trimStart + (fullClipCount * target);
-        rawSegments.add(_RawSegment(start: start, end: trimEnd));
+        if (remainder < AppConstants.minClipDurationSeconds &&
+            rawSegments.isNotEmpty &&
+            (rawSegments.last.end - rawSegments.last.start) >
+                AppConstants.minClipDurationSeconds + 1.0) {
+          // Shift the final cut slightly earlier so the remainder reaches 1.0s minimum.
+          final adjustedCut = trimEnd - AppConstants.minClipDurationSeconds;
+          final prevStart = rawSegments.last.start;
+          rawSegments[rawSegments.length - 1] = _RawSegment(
+            start: prevStart,
+            end: adjustedCut,
+          );
+          rawSegments.add(_RawSegment(start: adjustedCut, end: trimEnd));
+        } else {
+          final start = trimStart + (fullClipCount * target);
+          rawSegments.add(_RawSegment(start: start, end: trimEnd));
+        }
       }
     }
 

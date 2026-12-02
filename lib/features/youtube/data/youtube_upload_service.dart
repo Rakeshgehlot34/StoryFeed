@@ -4,6 +4,12 @@ import 'dart:io';
 import '../../../core/errors/app_exception.dart';
 import '../domain/models/youtube_publish_models.dart';
 import '../domain/youtube_publish_payload_builder.dart';
+import 'youtube_clip_file_helper.dart';
+
+/// Exception thrown cleanly when the creator pauses an in-flight upload queue.
+class YouTubeUploadPausedException implements Exception {
+  const YouTubeUploadPausedException();
+}
 
 /// Result returned once a clip completes resumable upload to YouTube Studio.
 class YouTubeUploadResult {
@@ -121,50 +127,58 @@ class YouTubeUploadService {
     String playlistId = '',
     String playlistUrl = '',
     void Function(double progress)? onProgress,
+    bool Function()? isPaused,
   }) async {
-    final file = File(item.clipPath);
-    if (!await file.exists()) {
-      throw YouTubePublishException('Video file not found: ${item.clipPath}');
+    if (isPaused?.call() == true) {
+      throw const YouTubeUploadPausedException();
     }
-    final totalSize = await file.length();
-    if (totalSize <= 0) {
-      throw const YouTubePublishException('Cannot upload empty video file.');
-    }
+    return YouTubeClipFileHelper.withLocalClipFile(item.clipPath,
+        (localPath) async {
+      final file = File(localPath);
+      if (!await file.exists()) {
+        throw YouTubePublishException('Video file not found: ${item.clipPath}');
+      }
+      final totalSize = await file.length();
+      if (totalSize <= 0) {
+        throw const YouTubePublishException('Cannot upload empty video file.');
+      }
 
-    final built = YouTubePublishPayloadBuilder.buildVideoInsertPayload(
-      item: item,
-      cadence: cadence,
-      playlistUrl: playlistUrl,
-    );
-
-    final sessionUri = await _initResumableSession(
-      accessToken: accessToken,
-      totalSize: totalSize,
-      queryParams: built.queryParams,
-      metadata: built.resourceBody,
-    );
-
-    final videoId = await _streamChunksToSession(
-      sessionUri: sessionUri,
-      file: file,
-      totalSize: totalSize,
-      onProgress: onProgress,
-    );
-
-    if (playlistId.isNotEmpty) {
-      await addVideoToPlaylist(
-        accessToken: accessToken,
-        playlistId: playlistId,
-        videoId: videoId,
+      final built = YouTubePublishPayloadBuilder.buildVideoInsertPayload(
+        item: item,
+        cadence: cadence,
+        playlistUrl: playlistUrl,
       );
-    }
 
-    return YouTubeUploadResult(
-      videoId: videoId,
-      studioUrl: 'https://studio.youtube.com/video/$videoId/edit',
-      publishAtUtc: built.effectivePublishAt,
-      playlistId: playlistId,
-    );
+      final sessionUri = await _initResumableSession(
+        accessToken: accessToken,
+        totalSize: totalSize,
+        queryParams: built.queryParams,
+        metadata: built.resourceBody,
+      );
+
+      final videoId = await _streamChunksToSession(
+        sessionUri: sessionUri,
+        file: file,
+        totalSize: totalSize,
+        onProgress: onProgress,
+        isPaused: isPaused,
+      );
+
+      if (playlistId.isNotEmpty) {
+        await addVideoToPlaylist(
+          accessToken: accessToken,
+          playlistId: playlistId,
+          videoId: videoId,
+        );
+      }
+
+      return YouTubeUploadResult(
+        videoId: videoId,
+        studioUrl: 'https://studio.youtube.com/video/$videoId/edit',
+        publishAtUtc: built.effectivePublishAt,
+        playlistId: playlistId,
+      );
+    });
   }
 
   Future<Uri> _initResumableSession({
@@ -190,6 +204,14 @@ class YouTubeUploadService {
       if (res.statusCode >= 200 && res.statusCode < 300 && location != null) {
         return Uri.parse(location);
       }
+      final low = body.toLowerCase();
+      if (low.contains('uploadlimitexceeded') ||
+          low.contains('exceeded the number of videos')) {
+        throw YouTubePublishException(
+          'YouTube daily upload limit reached for this channel (HTTP ${res.statusCode} uploadLimitExceeded). Wait 24h for quota reset or verify channel in YouTube Studio.',
+          statusCode: res.statusCode,
+        );
+      }
       throw YouTubePublishException(
         'Could not start resumable upload (HTTP ${res.statusCode}): $body',
         statusCode: res.statusCode,
@@ -204,12 +226,16 @@ class YouTubeUploadService {
     required File file,
     required int totalSize,
     void Function(double progress)? onProgress,
+    bool Function()? isPaused,
   }) async {
     final raf = await file.open();
     final client = HttpClient();
     try {
       var offset = 0;
       while (offset < totalSize) {
+        if (isPaused?.call() == true) {
+          throw const YouTubeUploadPausedException();
+        }
         final remaining = totalSize - offset;
         final chunkLen =
             remaining < chunkSizeBytes ? remaining : chunkSizeBytes;

@@ -78,6 +78,20 @@ class OutputDirectoryNotifier extends AsyncNotifier<String> {
   }
 }
 
+final projectOutputDirectoryProvider =
+    NotifierProvider<ProjectOutputDirectoryNotifier, String?>(
+  ProjectOutputDirectoryNotifier.new,
+);
+
+class ProjectOutputDirectoryNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void setDirectory(String? dirPath) {
+    state = dirPath;
+  }
+}
+
 final exportedClipsProvider =
     AsyncNotifierProvider<ExportedClipsNotifier, List<ExportedClip>>(
   ExportedClipsNotifier.new,

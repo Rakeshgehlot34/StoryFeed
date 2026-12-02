@@ -95,7 +95,9 @@ Automated test files in `test/`:
 | **OverlaySpec Hierarchy** | `test/features/split_config/overlay_spec_test.dart` | 4-tier precedence resolution, token replacement (`{n}`, `{total}`). |
 | **FilterGraphBuilder** | `test/features/processing/filter_graph_builder_test.dart` | 9:16 crop filter, blur filter syntax, color padding, overlay coordinates. |
 | **ClipWriter Strategies** | `test/features/output/clip_writer_test.dart` | Strategy resolution across API 28–35+, duplicate handling auto-suffix. |
-| **Plan Review Screen** | `test/features/plan_review/plan_review_screen_test.dart` | Plan header summary, parts list rendering, boundary edit dialog. |
+| **Plan Review Screen** | `test/features/plan_review/plan_review_screen_test.dart` | Plan header summary, parts list rendering, boundary edit dialog, no Stage-2 popup on >= 25 parts. |
+| **Split Config Screen** | `test/features/split_config/split_config_screen_test.dart` | Enforces `SplitMode.precise` default (ignoring legacy `'fast'` pref) and hides `Processing Mode` section. |
+| **Split Command Builder** | `test/features/processing/split_command_builder_test.dart` | Verifies `-i` inputs (overlay/bg) precede `-t`, 4K args, and real FFmpeg 9:16 + blur + PNG overlay execution. |
 | **Dashboard Screen** | `test/features/home/dashboard_screen_test.dart` | Empty state placeholder, populated activity stats, recent project cards. |
 | **History Screen** | `test/features/history/history_screen_test.dart` | Project list, swipe/button delete with undo SnackBar restoration. |
 | **Settings Screen** | `test/features/settings/settings_screen_test.dart` | ThemeMode switching, accent color selection, duplicate mode persistence. |

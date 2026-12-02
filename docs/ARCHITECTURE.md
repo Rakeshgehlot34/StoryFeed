@@ -339,19 +339,19 @@ ShortsSplitter integrates with native Android OS capabilities via three MethodCh
 
 ---
 
-## 8. Local Embedded Database (Drift SQLite) & Two-Stage Pipeline
+## 8. Local Embedded Database (Drift SQLite) & Unified Split Pipeline
 
 ShortsSplitter incorporates an embedded, typed, reactive SQLite architecture powered by **Drift** (`drift: ^2.31.0` + `sqlite3_flutter_libs`):
 
 ### Schema Design & Foreign Key Cascades
 - **`sources`:** Unique media fingerprint (`SourceFingerprint`), technical metadata (resolution, fps, duration, size), content URI or file path.
-- **`projects`:** Foreign key to `sources(id)` with `ON DELETE CASCADE`. Stores workflow type (`two_stage` or `single_step`), trim range, output layout, settings snapshot JSON, and timestamps.
+- **`projects`:** Foreign key to `sources(id)` with `ON DELETE CASCADE`. Stores workflow type (`single_step` by default; `two_stage` schema-compatible for legacy rows), trim range, output layout, settings snapshot JSON, and timestamps.
 - **`parts`:** Foreign key to `projects(id)` with `ON DELETE CASCADE`. Stores planned and actual cut boundaries, granular lifecycle stages (`planned`, `split`, `converted`), status (`idle`, `queued`, `running`, `failed`), `hasCapViolation`, `isStale`, and `isMissing`.
 - **`jobs` & `job_events`:** Background execution state, progress tracking, and detailed error/status logging.
 - **`app_settings`:** Key-value system configurations.
 
-### Two-Stage Workflow Architecture
-1. **Stage 1 "Fast Split":** Single-pass stream copy (`-c copy`) segment split for long videos into a designated subfolder (`FolderLayoutResolver`). Cuts snap to nearest keyframes; actual cut boundaries and durations are probed and updated in `parts`. Parts exceeding 180s cap are flagged with `hasCapViolation`.
-2. **Stage 2 "Convert to Shorts":** Selective transcoding for user-chosen parts from the parts review screen. Transcoded output safely replaces raw split parts via `SafeClipReplacer` (write to temp -> verify integrity -> write staged document beside target -> verify -> atomic delete/rename with full rollback preserving the raw clip on any error).
+### Unified Direct Workflow Architecture
+1. **Single-Step Frame-Accurate Export (`SplitCommandBuilder`):** All planned clips are directly transcoded in one pass via `SplitCommandBuilder` (with `-t` placed strictly after all `-i` inputs to match Web Tester's `build_ffmpeg_command`), saving outputs into a collision-safe folder layout (`FolderLayoutResolver`) without requiring an intermediate "Split first" stream-copy stage.
+2. **Legacy Part Conversion (`SafeClipReplacer`):** Historical `split`-stage clips remain safely convertible on demand via `SafeClipReplacer` (temp write -> verify integrity -> atomic delete/rename with full rollback).
 3. **Reactive UI Streaming:** The presentation layer subscribes to Drift queries via domain repositories (`watchAllProjects()`, `watchPartsForProject()`), ensuring instantaneous UI reflection with zero polling. Granular per-row progress is throttled to 4 Hz via `ProgressTracker` and isolated through `partProgressProvider(index)`.
 

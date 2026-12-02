@@ -190,6 +190,19 @@ void main() {
       final res = validator.validate(bg);
       expect(res.isValid, isTrue);
     });
+
+    test('Allows content:// image background URI and flags missing local path',
+        () {
+      const safBg = ImageBackgroundSpec(
+        imagePath: 'content://media/external/images/media/42',
+      );
+      expect(validator.validate(safBg).isValid, isTrue);
+
+      const missingBg = ImageBackgroundSpec(
+        imagePath: '/nonexistent/path/missing_bg.jpg',
+      );
+      expect(validator.validate(missingBg).isValid, isFalse);
+    });
   });
 
   group('OverlayValidator Tests', () {

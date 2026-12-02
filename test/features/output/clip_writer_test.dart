@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shorts_splitter/features/output/data/clip_writer_factory.dart';
 import 'package:shorts_splitter/features/output/domain/clip_writer.dart';
+import 'package:shorts_splitter/features/output/domain/folder_layout_resolver.dart';
 import 'package:shorts_splitter/features/output/domain/models/storage_strategy.dart';
 
 /// Test double implementing [ClipWriter] for hermetic testing.
@@ -191,6 +192,38 @@ void main() {
       expect(clip1, '/fake/storage/my_video_part_001.mp4');
       expect(clip2, '/fake/storage/my_video_part_001_1.mp4');
       expect(clip3, '/fake/storage/my_video_part_001_2.mp4');
+    });
+  });
+
+  group('Dedicated Subfolder Layout Resolution', () {
+    test('Single and multi-part videos resolve into dedicated subfolder',
+        () async {
+      final singleTarget = await FolderLayoutResolver.resolveTarget(
+        totalPartsCount: 1,
+        baseName: 'Movie.2026.5.1',
+        strategyType: StorageStrategyType.mediaStore,
+        rootSaveLocation: '/storage/emulated/0/Movies/StoryFeed',
+      );
+      expect(singleTarget.layout, OutputFolderLayout.multiSubfolder);
+      expect(singleTarget.folderName, 'Movie.2026.5.1');
+      expect(
+        singleTarget.destinationLocation,
+        '/storage/emulated/0/Movies/StoryFeed/Movie.2026.5.1',
+      );
+      expect(singleTarget.relativePath, 'Movies/StoryFeed/Movie.2026.5.1');
+
+      final collisionTarget = await FolderLayoutResolver.resolveTarget(
+        totalPartsCount: 4,
+        baseName: 'Movie:2026',
+        strategyType: StorageStrategyType.mediaStore,
+        rootSaveLocation: '/storage/emulated/0/Movies/StoryFeed',
+        existingFolderNames: ['Movie_2026'],
+      );
+      expect(collisionTarget.folderName, 'Movie_2026 (2)');
+      expect(
+        collisionTarget.relativePath,
+        'Movies/StoryFeed/Movie_2026 (2)',
+      );
     });
   });
 }

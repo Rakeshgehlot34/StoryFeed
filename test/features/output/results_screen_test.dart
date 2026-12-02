@@ -89,8 +89,9 @@ void main() {
       // Verify "Process Remaining (2 clips)" action button is present
       expect(find.text('Process Remaining (2 clips)'), findsOneWidget);
 
-      // Verify "Done • Create Another" is present
+      // Verify "Done • Create Another" and dedicated subfolder display
       expect(find.text('Done • Create Another'), findsOneWidget);
+      expect(find.textContaining('Saved to: /test/output'), findsOneWidget);
     },
   );
 }

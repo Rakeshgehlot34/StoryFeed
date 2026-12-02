@@ -23,6 +23,21 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+try:
+    from youtube_metadata_guard import (
+        collect_blocked_terms,
+        is_blocked_tag,
+        scrub_text,
+        strip_hashtags,
+    )
+except ImportError:
+    from .youtube_metadata_guard import (
+        collect_blocked_terms,
+        is_blocked_tag,
+        scrub_text,
+        strip_hashtags,
+    )
+
 YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 YOUTUBE_MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube"
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -115,6 +130,66 @@ LANGUAGE_CHOICES = {
 }
 
 
+def parse_gemini_keys(raw_keys) -> list:
+    if not raw_keys:
+        return []
+    parts = raw_keys if isinstance(raw_keys, list) else re.split(r"[\r\n,;]+", str(raw_keys))
+    out = []
+    seen = set()
+    for p in parts:
+        clean = str(p).strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def merge_gemini_keys(keys_list, single_raw: str = "") -> list:
+    out = []
+    seen = set()
+    for entry in list(keys_list or []) + parse_gemini_keys(single_raw):
+        clean = str(entry).strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def mask_api_key(key: str) -> str:
+    clean = (key or "").strip()
+    if not clean:
+        return ""
+    if len(clean) <= 8:
+        return f"{clean[:2]}***"
+    return f"{clean[:4]}...{clean[-4:]}"
+
+
+def key_fingerprint(key: str) -> str:
+    return hashlib.sha256((key or "").strip().encode("utf-8")).hexdigest()[:12]
+
+
+def classify_gemini_failure(status_code: int = None, message: str = ""):
+    lower = (message or "").lower()
+    if (
+        status_code == 429
+        or "resource_exhausted" in lower
+        or "quota" in lower
+        or "rate limit" in lower
+        or "too many requests" in lower
+    ):
+        return "exhausted"
+    if (
+        status_code in (400, 401, 403)
+        or "expired" in lower
+        or "api_key_invalid" in lower
+        or "api key not valid" in lower
+        or "permission_denied" in lower
+        or "unauthorized" in lower
+    ):
+        return "expired"
+    return None
+
+
 class YouTubeAiConfigStore:
     """Thread-safe local JSON persistence for OAuth tokens and user-provided keys."""
 
@@ -147,11 +222,20 @@ class YouTubeAiConfigStore:
         ai_key = saved.get("ai_api_key")
         if ai_key is None and ai_provider == "gemini":
             ai_key = gemini_key
+        gemini_keys = merge_gemini_keys(
+            saved.get("gemini_api_keys") or [],
+            gemini_key or (ai_key if ai_provider == "gemini" else "") or os.environ.get("GEMINI_API_KEYS", ""),
+        )
+        raw_states = saved.get("gemini_key_states")
+        key_states = raw_states if isinstance(raw_states, dict) else {}
         preset = AI_PROVIDER_PRESETS.get(ai_provider, AI_PROVIDER_PRESETS["gemini"])
+        primary_gemini = gemini_keys[0] if gemini_keys else gemini_key
         return {
-            "gemini_api_key": gemini_key,
+            "gemini_api_key": primary_gemini,
+            "gemini_api_keys": gemini_keys,
+            "gemini_key_states": key_states,
             "ai_provider": ai_provider,
-            "ai_api_key": (ai_key or "").strip(),
+            "ai_api_key": (ai_key or primary_gemini or "").strip(),
             "ai_base_url": (saved.get("ai_base_url") or preset["base_url"]).strip(),
             "ai_model": (saved.get("ai_model") or preset["default_model"]).strip(),
             "ai_account_label": (saved.get("ai_account_label") or "").strip(),
@@ -169,17 +253,60 @@ class YouTubeAiConfigStore:
         ai_base_url=None,
         ai_model=None,
         ai_account_label=None,
+        gemini_api_keys=None,
+        add_gemini_keys=None,
+        remove_gemini_fingerprint=None,
+        gemini_key_states=None,
+        reset_gemini_keys=False,
     ):
         cur = self._read_json(self.secrets_path)
+        existing_keys = merge_gemini_keys(
+            cur.get("gemini_api_keys") or [],
+            cur.get("gemini_api_key") or "",
+        )
         if gemini_api_key is not None:
-            cur["gemini_api_key"] = str(gemini_api_key).strip()
+            parsed_single = parse_gemini_keys(gemini_api_key)
+            cur["gemini_api_key"] = parsed_single[0] if parsed_single else str(gemini_api_key).strip()
+            if parsed_single:
+                existing_keys = merge_gemini_keys(existing_keys, gemini_api_key)
         if ai_provider is not None:
             prov = str(ai_provider).strip().lower()
             cur["ai_provider"] = prov if prov in AI_PROVIDER_PRESETS else "gemini"
         if ai_api_key is not None:
-            cur["ai_api_key"] = str(ai_api_key).strip()
-            if cur.get("ai_provider", "gemini") == "gemini":
+            raw_ai = str(ai_api_key).strip()
+            parsed_ai = parse_gemini_keys(raw_ai)
+            cur["ai_api_key"] = parsed_ai[0] if (cur.get("ai_provider", "gemini") == "gemini" and parsed_ai) else raw_ai
+            if cur.get("ai_provider", "gemini") == "gemini" and raw_ai:
                 cur["gemini_api_key"] = cur["ai_api_key"]
+                existing_keys = merge_gemini_keys(existing_keys, raw_ai)
+        if gemini_api_keys is not None:
+            existing_keys = parse_gemini_keys(gemini_api_keys)
+        if add_gemini_keys is not None:
+            existing_keys = merge_gemini_keys(existing_keys, add_gemini_keys)
+        if remove_gemini_fingerprint:
+            fp_target = str(remove_gemini_fingerprint).strip()
+            existing_keys = [k for k in existing_keys if key_fingerprint(k) != fp_target]
+            if cur.get("gemini_api_key") and key_fingerprint(cur["gemini_api_key"]) == fp_target:
+                cur["gemini_api_key"] = existing_keys[0] if existing_keys else ""
+            if cur.get("ai_provider", "gemini") == "gemini" and cur.get("ai_api_key") and key_fingerprint(cur["ai_api_key"]) == fp_target:
+                cur["ai_api_key"] = existing_keys[0] if existing_keys else ""
+
+        if existing_keys or gemini_api_keys is not None or remove_gemini_fingerprint:
+            cur["gemini_api_keys"] = existing_keys
+            if existing_keys and not cur.get("gemini_api_key"):
+                cur["gemini_api_key"] = existing_keys[0]
+
+        if reset_gemini_keys:
+            cur["gemini_key_states"] = {}
+        elif gemini_key_states is not None and isinstance(gemini_key_states, dict):
+            cur["gemini_key_states"] = {
+                k: v for k, v in gemini_key_states.items() if k in existing_keys or not existing_keys
+            }
+        elif remove_gemini_fingerprint and isinstance(cur.get("gemini_key_states"), dict):
+            cur["gemini_key_states"] = {
+                k: v for k, v in cur["gemini_key_states"].items() if k in existing_keys
+            }
+
         if ai_base_url is not None:
             cur["ai_base_url"] = str(ai_base_url).strip()
         if ai_model is not None:
@@ -191,6 +318,32 @@ class YouTubeAiConfigStore:
         if client_secret is not None:
             cur["client_secret"] = str(client_secret).strip()
         self._write_json_secure(self.secrets_path, cur)
+
+    def save_gemini_key_states(self, states: dict):
+        cur = self._read_json(self.secrets_path)
+        cur["gemini_key_states"] = dict(states or {})
+        self._write_json_secure(self.secrets_path, cur)
+
+    def reset_gemini_key_states(self):
+        cur = self._read_json(self.secrets_path)
+        cur["gemini_key_states"] = {}
+        self._write_json_secure(self.secrets_path, cur)
+
+    def get_gemini_pool_summary(self) -> list:
+        sec = self.get_secrets()
+        keys = sec.get("gemini_api_keys") or []
+        states = sec.get("gemini_key_states") or {}
+        out = []
+        for idx, k in enumerate(keys, start=1):
+            st = states.get(k) if isinstance(states.get(k), dict) else {}
+            out.append({
+                "index": idx,
+                "masked": mask_api_key(k),
+                "fingerprint": key_fingerprint(k),
+                "status": st.get("status", "active"),
+                "reason": st.get("reason", ""),
+            })
+        return out
 
     def get_tokens(self) -> dict:
         return self._read_json(self.tokens_path)
@@ -359,15 +512,42 @@ def normalize_youtube_metadata(
     total_parts: int,
     playlist_url: str = "",
     is_short: bool = True,
+    exclude_movie_names: bool = True,
+    source_names: list = None,
+    blocked_terms: list = None,
+    niche: str = "Entertainment",
 ) -> dict:
-    """Clamps title (<=100), description (<=5000), tags (<=500 total), language codes, and #Shorts only when is_short=True."""
+    """Clamps title (<=100), description (<=5000), tags (<=500 total), language codes, #Shorts, and strips blocked movie/source names."""
+    detected_from_raw = raw.get("detectedMediaNames") or []
+    if isinstance(detected_from_raw, str):
+        detected_from_raw = [t.strip() for t in detected_from_raw.split(",") if t.strip()]
+    all_explicit = list(blocked_terms or []) + [str(t).strip() for t in detected_from_raw if str(t).strip()]
+    blocked = (
+        collect_blocked_terms(source_names=source_names, explicit_blocked_terms=all_explicit)
+        if exclude_movie_names
+        else []
+    )
+
     clean_series = re.sub(r"[_-]+", " ", series_title or "Video").strip()
-    title = re.sub(r"\s+", " ", str(raw.get("title") or "")).strip()
-    if not title:
+    if exclude_movie_names:
+        clean_series = scrub_text(clean_series, blocked).strip() or (
+            f"{niche} Story" if niche and niche.lower() != "entertainment" else "Wait For That Twist"
+        )
+
+    raw_title = str(raw.get("title") or "")
+    if exclude_movie_names:
+        raw_title = scrub_text(raw_title, blocked)
+    title = re.sub(r"\s+", " ", raw_title).strip()
+    if not strip_hashtags(title):
+        safe_hook = (
+            ("Wait For That Twist" if total_parts > 1 else "Watch Till The Very End")
+            if exclude_movie_names
+            else clean_series
+        )
         if total_parts > 1:
-            title = f"{clean_series} | Part {part_index}/{total_parts}"
+            title = f"{safe_hook} | Part {part_index}/{total_parts}"
         else:
-            title = clean_series
+            title = safe_hook
         if is_short:
             title = f"{title} #Shorts"
 
@@ -378,16 +558,25 @@ def normalize_youtube_metadata(
             title = f"{title[:MAX_TITLE_CHARS - 8].rstrip()} #Shorts"
     if len(title) > MAX_TITLE_CHARS:
         title = title[:MAX_TITLE_CHARS].rstrip()
+    title = re.sub(r"[<>]+", "", title).strip() or "Wait For That Twist"
 
     desc = str(raw.get("description") or "").strip()
-    if not desc:
+    if exclude_movie_names:
+        desc = scrub_text(desc, blocked).strip()
+    desc = re.sub(r"[<>]+", "", desc).strip()
+    if not strip_hashtags(desc):
         if total_parts > 1:
             desc = (
-                f"Watch Part {part_index} of {total_parts} from {clean_series}!\n"
-                "Subscribe so you don't miss the next part."
+                "Watch Part {p} of {t}! Wait for the unexpected twist.\nSubscribe so you don't miss the next part.".format(p=part_index, t=total_parts)
+                if exclude_movie_names
+                else f"Watch Part {part_index} of {total_parts} from {clean_series}!\nSubscribe so you don't miss the next part."
             )
         else:
-            desc = f"{clean_series}\nSubscribe for more videos!"
+            desc = (
+                "Watch till the very end!\nSubscribe for more videos!"
+                if exclude_movie_names
+                else f"{clean_series}\nSubscribe for more videos!"
+            )
         if is_short:
             desc = f"{desc}\n\n#Shorts #YouTubeShorts"
     if playlist_url and playlist_url not in desc:
@@ -403,19 +592,33 @@ def normalize_youtube_metadata(
     tags = []
     seen = set()
     budget = 0
-    for tag in raw_tags:
-        clean_t = re.sub(r"\s+", " ", str(tag).replace("#", "")).strip()
-        if not clean_t or clean_t.lower() in seen:
-            continue
-        cost = len(clean_t) + (1 if tags else 0)
+
+    def _try_add_tag(candidate_tag: str):
+        nonlocal budget
+        clean_t = re.sub(r"[<>]+", "", re.sub(r"\s+", " ", str(candidate_tag).replace("#", ""))).strip()
+        if not clean_t:
+            return
+        if exclude_movie_names and is_blocked_tag(clean_t, blocked):
+            return
+        if clean_t.lower() in seen:
+            return
+        quoted_len = len(clean_t) + (2 if " " in clean_t else 0)
+        cost = quoted_len + (1 if tags else 0)
         if budget + cost > MAX_TAGS_TOTAL_CHARS:
-            break
+            return
         seen.add(clean_t.lower())
         tags.append(clean_t)
         budget += cost
 
-    if is_short and "shorts" not in seen and budget + 7 <= MAX_TAGS_TOTAL_CHARS:
-        tags.append("shorts")
+    for tag in raw_tags:
+        _try_add_tag(tag)
+
+    if is_short:
+        _try_add_tag("shorts")
+    if len(tags) < 3 and exclude_movie_names:
+        fallback_pool = (["youtubeshorts", "viral shorts"] if is_short else []) + ["trending", "must watch", "storytime"]
+        for g in fallback_pool:
+            _try_add_tag(g)
 
     cat_id = str(raw.get("categoryId") or "24").strip()
     if cat_id not in CATEGORY_CHOICES:
@@ -424,6 +627,8 @@ def normalize_youtube_metadata(
     def_lang = str(raw.get("defaultLanguage") or "").strip()
     aud_lang = str(raw.get("defaultAudioLanguage") or def_lang).strip()
     pinned_comment = str(raw.get("pinnedComment") or "").strip()
+    if exclude_movie_names:
+        pinned_comment = scrub_text(pinned_comment, blocked).strip()
 
     return {
         "title": title,
@@ -433,6 +638,7 @@ def normalize_youtube_metadata(
         "defaultLanguage": def_lang,
         "defaultAudioLanguage": aud_lang,
         "pinnedComment": pinned_comment,
+        "detectedMediaNames": blocked,
         "containsSyntheticMedia": bool(raw.get("containsSyntheticMedia", False)),
         "isShort": bool(is_short),
     }
@@ -446,42 +652,80 @@ def _build_offline_fallback_metadata(
     language: str,
     playlist_url: str = "",
     is_short: bool = True,
+    exclude_movie_names: bool = True,
+    source_names: list = None,
+    blocked_terms: list = None,
 ) -> dict:
-    clean_series = re.sub(r"[_-]+", " ", series_title or "Story").strip()
+    blocked = (
+        collect_blocked_terms(source_names=source_names, explicit_blocked_terms=blocked_terms)
+        if exclude_movie_names
+        else []
+    )
+    clean_series = (
+        ""
+        if exclude_movie_names
+        else (re.sub(r"[_-]+", " ", series_title or "Story").strip() or "Story")
+    )
+    safe_niche = scrub_text(niche or "Entertainment", blocked).strip() or "Entertainment"
     is_final = total_parts >= 2 and part_index == total_parts
     fmt_word = "Short" if is_short else "Episode"
     if total_parts > 1:
-        hook_prefix = (
-            f"Finale Part {part_index}/{total_parts}: The Ending"
-            if is_final
-            else f"Part {part_index}/{total_parts} • Wait For The Moment"
-        )
-        title = f"{clean_series} — {hook_prefix}"
+        if exclude_movie_names:
+            title = (
+                f"Finale Part {part_index}/{total_parts} • Unbelievable Ending"
+                if is_final
+                else f"Part {part_index}/{total_parts} • Wait For That Moment"
+            )
+        else:
+            hook_prefix = (
+                f"Finale Part {part_index}/{total_parts}: The Ending"
+                if is_final
+                else f"Part {part_index}/{total_parts} • Wait For The Moment"
+            )
+            title = f"{clean_series} — {hook_prefix}"
         next_line = (
             "Thanks for watching the complete series! Share your thoughts in the comments."
             if is_final
             else f"Part {part_index} of {total_parts} — Subscribe for Part {part_index + 1}!"
         )
     else:
-        title = f"{clean_series} | Full {fmt_word}"
+        if exclude_movie_names:
+            title = (
+                "Watch Till The Very End 🔥"
+                if is_short
+                else f"{safe_niche} Highlight • Watch Till The End"
+            )
+        else:
+            title = f"{clean_series} | Full {fmt_word}"
         next_line = "Subscribe & turn on notifications for more uploads!"
 
-    niche_tag = re.sub(r"[^a-zA-Z0-9]", "", niche or "Entertainment")
-    series_tag = re.sub(r"[^a-zA-Z0-9]", "", clean_series)
+    niche_tag = re.sub(r"[^a-zA-Z0-9]", "", safe_niche)
+    series_tag = "" if exclude_movie_names else re.sub(r"[^a-zA-Z0-9]", "", clean_series)
     tags_header = (
-        f"#Shorts #{niche_tag or 'Viral'} #{series_tag or 'Story'}"
+        f"#Shorts #{niche_tag or 'Viral'} #{series_tag or 'MustWatch'}"
         if is_short
-        else f"#{niche_tag or 'Entertainment'} #{series_tag or 'Video'}"
+        else f"#{niche_tag or 'Entertainment'} #{series_tag or 'StoryTime'}"
     )
-    desc = f"{clean_series}\n{next_line}\n\n{tags_header}"
+    desc = f"{next_line}\n\n{tags_header}" if exclude_movie_names else f"{clean_series}\n{next_line}\n\n{tags_header}"
 
-    raw_tags = [
-        clean_series.lower(),
-        f"{clean_series.lower()} part {part_index}" if total_parts > 1 else f"{clean_series.lower()} full video",
-        niche.lower() if niche else "entertainment",
-        language.lower() if language else "english",
-        "storytelling",
-    ]
+    raw_tags = (
+        [
+            "trending",
+            "must watch",
+            "plot twist",
+            safe_niche.lower(),
+            language.lower() if language else "english",
+            "storytelling",
+        ]
+        if exclude_movie_names
+        else [
+            clean_series.lower(),
+            f"{clean_series.lower()} part {part_index}" if total_parts > 1 else f"{clean_series.lower()} full video",
+            safe_niche.lower(),
+            language.lower() if language else "english",
+            "storytelling",
+        ]
+    )
     if is_short:
         raw_tags = ["shorts", "youtubeshorts", "viral shorts"] + raw_tags
 
@@ -495,6 +739,15 @@ def _build_offline_fallback_metadata(
                 lang_code = k
                 break
 
+    pinned = (
+        ("What did you think of that ending?" if is_final else f"Which moment from Part {part_index} was your favorite?")
+        if exclude_movie_names
+        else (
+            f"What did you think of the ending of {clean_series}?"
+            if is_final
+            else f"Which part of {clean_series} is your favorite so far?"
+        )
+    )
     res = normalize_youtube_metadata(
         {
             "title": title,
@@ -503,17 +756,17 @@ def _build_offline_fallback_metadata(
             "categoryId": "24",
             "defaultLanguage": lang_code,
             "defaultAudioLanguage": lang_code,
-            "pinnedComment": (
-                f"Which part of {clean_series} is your favorite so far?"
-                if not is_final
-                else f"What did you think of the ending of {clean_series}?"
-            ),
+            "pinnedComment": pinned,
         },
         series_title=series_title,
         part_index=part_index,
         total_parts=total_parts,
         playlist_url=playlist_url,
         is_short=is_short,
+        exclude_movie_names=exclude_movie_names,
+        source_names=source_names,
+        blocked_terms=blocked_terms,
+        niche=safe_niche,
     )
     return res
 
@@ -612,7 +865,7 @@ def _call_openai_compat(
         payload = {
             "model": model,
             "messages": [
-                {"role": "system", "content": "Return strictly valid JSON only with keys: title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage, pinnedComment, containsSyntheticMedia."},
+                {"role": "system", "content": "Return strictly valid JSON only with keys: title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage, pinnedComment, containsSyntheticMedia, detectedMediaNames. Never mention movie, web-series, TV show, novel, book, anime, actor, author, or character names inside title, description, tags, or pinnedComment."},
                 {"role": "user", "content": msg_content},
             ],
             "temperature": 0.65,
@@ -639,6 +892,8 @@ def test_ai_connection(
     api_key: str = "",
     base_url: str = "",
     model: str = "",
+    gemini_api_keys: list = None,
+    gemini_key_states: dict = None,
 ) -> dict:
     prov = (ai_provider or "gemini").strip().lower()
     if prov == "offline":
@@ -646,29 +901,59 @@ def test_ai_connection(
     preset = AI_PROVIDER_PRESETS.get(prov, AI_PROVIDER_PRESETS["custom"])
     eff_base = (base_url or preset["base_url"]).strip()
     eff_model = (model or preset["default_model"]).strip()
+
+    if prov == "gemini":
+        keys = merge_gemini_keys(gemini_api_keys, api_key)
+        if not keys:
+            return {"success": False, "error": "Add at least one Gemini API key (or choose Offline Smart SEO)."}
+        updated_states = dict(gemini_key_states or {})
+        reports = []
+        working = 0
+        now_ts = int(time.time())
+        for idx, k in enumerate(keys, start=1):
+            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(k)}"
+            body = {"contents": [{"parts": [{"text": 'Return exact JSON: {"ok": true}'}]}], "generationConfig": {"responseMimeType": "application/json"}}
+            req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    if 200 <= resp.status < 300:
+                        working += 1
+                        updated_states[k] = {"status": "active", "reason": "Verified", "updated_at": now_ts}
+                        reports.append(f"Key {idx} ({mask_api_key(k)}): Ready ✓")
+                        continue
+            except urllib.error.HTTPError as http_err:
+                err_txt = http_err.read().decode("utf-8", errors="ignore")
+                kind = classify_gemini_failure(http_err.code, err_txt) or "expired"
+                updated_states[k] = {"status": kind, "reason": f"HTTP {http_err.code}: {err_txt[:100]}", "updated_at": now_ts}
+                reports.append(f"Key {idx} ({mask_api_key(k)}): {kind}")
+            except Exception as exc:
+                reports.append(f"Key {idx} ({mask_api_key(k)}): {exc}")
+        return {
+            "success": working > 0,
+            "provider": "gemini",
+            "model": eff_model,
+            "key_states": updated_states,
+            "message": f"{working}/{len(keys)} Gemini key(s) ready — " + " • ".join(reports),
+            **({"error": f"No working Gemini keys ({' • '.join(reports)})"} if working == 0 else {}),
+        }
+
     clean_key = (api_key or "").strip()
     if preset.get("requires_key") and not clean_key:
         return {"success": False, "error": f"Enter an API key for {preset['label']}."}
 
     try:
-        if prov == "gemini":
-            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(clean_key)}"
-            body = {"contents": [{"parts": [{"text": 'Return exact JSON: {"ok": true}'}]}], "generationConfig": {"responseMimeType": "application/json"}}
-            req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                if 200 <= resp.status < 300:
-                    return {"success": True, "provider": "gemini", "model": eff_model, "message": f"Gemini connected ({eff_model})."}
-        else:
-            _call_openai_compat(base_url=eff_base, api_key=clean_key, model=eff_model, prompt='Return strictly JSON: {"ok": true}')
-            return {"success": True, "provider": prov, "model": eff_model, "message": f"{prov} connected ({eff_model})."}
+        _call_openai_compat(base_url=eff_base, api_key=clean_key, model=eff_model, prompt='Return strictly JSON: {"ok": true}')
+        return {"success": True, "provider": prov, "model": eff_model, "message": f"{prov} connected ({eff_model})."}
     except Exception as exc:
         return {"success": False, "error": f"AI connection failed: {exc}"}
-    return {"success": False, "error": "Unexpected AI response."}
 
 
 def generate_ai_metadata_for_clip(
     *,
     gemini_api_key: str = "",
+    gemini_api_keys: list = None,
+    gemini_key_states: dict = None,
+    on_key_states_updated=None,
     ai_provider: str = "gemini",
     ai_api_key: str = "",
     ai_base_url: str = "",
@@ -689,86 +974,185 @@ def generate_ai_metadata_for_clip(
     ffmpeg_bin: str = "ffmpeg",
     model: str = "gemini-2.5-flash",
     gemini_base_url: str = GEMINI_API_BASE,
+    exclude_movie_names: bool = True,
+    source_names: list = None,
+    blocked_terms: list = None,
 ) -> dict:
     is_short = resolve_is_short(video_type, clip_duration, width, height)
+    eff_source_names = list(source_names or [])
+    if clip_path:
+        eff_source_names.append(Path(clip_path).name)
+    blocked = (
+        collect_blocked_terms(source_names=eff_source_names, explicit_blocked_terms=blocked_terms)
+        if exclude_movie_names
+        else []
+    )
     prov = (ai_provider or "gemini").strip().lower()
     if prov not in AI_PROVIDER_PRESETS:
         prov = "gemini"
     preset = AI_PROVIDER_PRESETS[prov]
-    eff_key = (ai_api_key or gemini_api_key or "").strip() if prov == "gemini" else (ai_api_key or "").strip()
     eff_base = (ai_base_url or (gemini_base_url if prov == "gemini" else preset["base_url"])).strip()
     eff_model = (ai_model or (model if prov == "gemini" and not ai_model else preset["default_model"])).strip()
 
-    if prov == "offline" or (preset.get("requires_key") and not eff_key):
-        fallback = _build_offline_fallback_metadata(
-            series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
-        )
-        fallback["source"] = "offline_fallback"
-        fallback["note"] = "Offline SEO template selected." if prov == "offline" else f"No API key configured for {prov}; used smart template."
-        return fallback
+    if prov == "gemini":
+        configured_keys = merge_gemini_keys(gemini_api_keys, ai_api_key or gemini_api_key)
+        states = dict(gemini_key_states or {})
+        candidate_keys = [
+            k for k in configured_keys
+            if (states.get(k) or {}).get("status", "active") == "active"
+        ]
+        if not configured_keys:
+            fallback = _build_offline_fallback_metadata(
+                series_title, part_index, total_parts, niche, language, playlist_url,
+                is_short=is_short, exclude_movie_names=exclude_movie_names,
+                source_names=eff_source_names, blocked_terms=blocked_terms,
+            )
+            fallback["source"] = "offline_fallback"
+            fallback["note"] = "No API key configured for gemini; used smart template."
+            return fallback
+        if not candidate_keys:
+            fallback = _build_offline_fallback_metadata(
+                series_title, part_index, total_parts, niche, language, playlist_url,
+                is_short=is_short, exclude_movie_names=exclude_movie_names,
+                source_names=eff_source_names, blocked_terms=blocked_terms,
+            )
+            fallback["source"] = "offline_fallback"
+            fallback["note"] = "All Gemini API keys expired/exhausted; using Offline SEO fallback until reset."
+            return fallback
+    else:
+        eff_key = (ai_api_key or "").strip()
+        if prov == "offline" or (preset.get("requires_key") and not eff_key):
+            fallback = _build_offline_fallback_metadata(
+                series_title, part_index, total_parts, niche, language, playlist_url,
+                is_short=is_short, exclude_movie_names=exclude_movie_names,
+                source_names=eff_source_names, blocked_terms=blocked_terms,
+            )
+            fallback["source"] = "offline_fallback"
+            fallback["note"] = "Offline SEO template selected." if prov == "offline" else f"No API key configured for {prov}; used smart template."
+            return fallback
 
     parts_payload = []
     if clip_path:
         parts_payload.extend(_extract_clip_multimodal_parts(Path(clip_path), ffmpeg_bin, clip_duration))
 
     fmt_desc = "vertical/square YouTube Short (include #Shorts)" if is_short else "standard horizontal YouTube Video (do NOT force #Shorts)"
+    safe_prev = scrub_text(previous_title, blocked) if exclude_movie_names else previous_title
+    safe_topic = scrub_text(series_title, blocked) if exclude_movie_names else series_title
+    safe_overlay = scrub_text(overlay_text, blocked) if exclude_movie_names else overlay_text
     continuity_note = (
-        f"Previous part title for continuity (do not repeat verbatim): {previous_title}"
-        if previous_title
+        f"Previous part title for continuity (do not repeat verbatim): {safe_prev}"
+        if safe_prev
+        else ""
+    )
+    topic_line = (
+        (
+            f"Safe Theme/Mood Hint: '{safe_topic}'. Part {part_index} of {total_parts}.\n"
+            if safe_topic
+            else f"Story Part {part_index} of {total_parts} (use only observed visuals & dialogue, NOT file/folder names).\n"
+        )
+        if exclude_movie_names
+        else f"Series/Project: '{series_title}'. Part {part_index} of {total_parts}.\n"
+    )
+    anti_copyright = (
+        "STRICT ANTI-COPYRIGHT / NO-MOVIE-NAME RULE:\n"
+        "- NEVER mention ANY movie name, film title, TV/web-series name, OTT show, drama, anime/cartoon, book/novel/audiobook/manga title, author, studio/publisher, sequel/season number, character name, actor/celebrity real name, song title, or source filename anywhere in `title`, `description`, `tags`, hashtags, or `pinnedComment`.\n"
+        "- Even if you recognize the film, web series, novel, characters, actors, dialogue, posters, subtitles, or watermarks from the frames or audio, DO NOT name or hint at its exact title or franchise.\n"
+        "- Focus strictly on generic high-CTR scene/action/emotion hooks and broad mood/genre/topic search tags (e.g. 'plot twist', 'dramatic scene', 'suspense', 'viral shorts').\n"
+        "- Populate `detectedMediaNames` with any recognized movie/web-series/novel/book/actor/character/author names found in media/context (or [] if none) so our safety filter guarantees they stay excluded.\n\n"
+        if exclude_movie_names
         else ""
     )
     prompt = (
         "You are an expert YouTube Studio growth, CTR, and audience-retention strategist.\n"
         f"Analyze the context/media for {fmt_desc}.\n"
-        f"Series/Project: '{series_title}'. Part {part_index} of {total_parts}.\n"
+        f"{topic_line}"
         f"Preferred Niche: {niche}. Preferred Language: {language}.\n"
-        f"Duration: {clip_duration:.1f}s. On-screen text badge: '{overlay_text}'. {continuity_note}\n\n"
+        f"Duration: {clip_duration:.1f}s. On-screen text badge: '{safe_overlay}'. {continuity_note}\n\n"
+        f"{anti_copyright}"
         "Return strict JSON populating ALL YouTube Studio metadata fields accurately:\n"
         "1. title (<= 95 chars): High-CTR curiosity/scene hook.\n"
-        "2. description (<= 1800 chars): Engaging opening hook, summary/story context, CTA, hashtags.\n"
-        "3. tags: Array of 10-15 search keywords (no # symbols, total chars < 450).\n"
+        "2. description (<= 1800 chars): Engaging opening hook, scene/story context, CTA, safe niche hashtags.\n"
+        "3. tags: Array of 10-15 generic high-volume search keywords (no # symbols, total chars < 450).\n"
         "4. categoryId: Best numeric category ID from 24, 1, 22, 27, 20, 28, 23, 10, 17, 26, 25, 2, 15, 19.\n"
         "5. defaultLanguage: Two-letter BCP-47 code for title/description.\n"
         "6. defaultAudioLanguage: Two-letter BCP-47 code spoken in audio.\n"
         "7. pinnedComment: Engaging first-comment CTA question.\n"
-        "8. containsSyntheticMedia: Boolean true ONLY if synthetic AI visuals/voice."
+        "8. containsSyntheticMedia: Boolean true ONLY if synthetic AI visuals/voice.\n"
+        "9. detectedMediaNames: Array of recognized movie/show/actor names (empty [] if none)."
     )
 
-    try:
-        if prov == "gemini":
-            gemini_parts = list(parts_payload) + [{"text": prompt}]
-            body = {
-                "contents": [{"parts": gemini_parts}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "responseSchema": {
-                        "type": "OBJECT",
-                        "properties": {
-                            "title": {"type": "STRING"},
-                            "description": {"type": "STRING"},
-                            "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
-                            "categoryId": {"type": "STRING"},
-                            "defaultLanguage": {"type": "STRING"},
-                            "defaultAudioLanguage": {"type": "STRING"},
-                            "pinnedComment": {"type": "STRING"},
-                            "containsSyntheticMedia": {"type": "BOOLEAN"},
-                        },
-                        "required": [
-                            "title", "description", "tags", "categoryId",
-                            "defaultLanguage", "defaultAudioLanguage", "pinnedComment", "containsSyntheticMedia"
-                        ],
+    if prov == "gemini":
+        gemini_parts = list(parts_payload) + [{"text": prompt}]
+        body = {
+            "contents": [{"parts": gemini_parts}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING"},
+                        "description": {"type": "STRING"},
+                        "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "categoryId": {"type": "STRING"},
+                        "defaultLanguage": {"type": "STRING"},
+                        "defaultAudioLanguage": {"type": "STRING"},
+                        "pinnedComment": {"type": "STRING"},
+                        "containsSyntheticMedia": {"type": "BOOLEAN"},
+                        "detectedMediaNames": {"type": "ARRAY", "items": {"type": "STRING"}},
                     },
-                    "temperature": 0.7,
+                    "required": [
+                        "title", "description", "tags", "categoryId",
+                        "defaultLanguage", "defaultAudioLanguage", "pinnedComment", "containsSyntheticMedia"
+                    ],
                 },
-            }
-            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(eff_key)}"
+                "temperature": 0.65,
+            },
+        }
+        last_err = None
+        for idx, candidate in enumerate(candidate_keys):
+            endpoint = f"{eff_base.rstrip('/')}/models/{eff_model}:generateContent?key={urllib.parse.quote(candidate)}"
             req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=40) as resp:
-                raw_resp = json.loads(resp.read().decode("utf-8"))
-            parsed = json.loads(raw_resp["candidates"][0]["content"]["parts"][0]["text"])
-        else:
-            parsed = _call_openai_compat(base_url=eff_base, api_key=eff_key, model=eff_model, prompt=prompt, frame_parts=parts_payload)
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    raw_resp = json.loads(resp.read().decode("utf-8"))
+                parsed = json.loads(raw_resp["candidates"][0]["content"]["parts"][0]["text"])
+                normalized = normalize_youtube_metadata(
+                    parsed,
+                    series_title=series_title,
+                    part_index=part_index,
+                    total_parts=total_parts,
+                    playlist_url=playlist_url,
+                    is_short=is_short,
+                    exclude_movie_names=exclude_movie_names,
+                    source_names=eff_source_names,
+                    blocked_terms=blocked_terms,
+                    niche=niche,
+                )
+                normalized["source"] = "gemini"
+                if idx > 0:
+                    normalized["note"] = f"Auto-switched to Gemini key {mask_api_key(candidate)}."
+                return normalized
+            except urllib.error.HTTPError as http_err:
+                err_txt = http_err.read().decode("utf-8", errors="ignore")
+                last_err = f"HTTP {http_err.code}: {err_txt[:120]}"
+                kind = classify_gemini_failure(http_err.code, err_txt)
+                if kind:
+                    states[candidate] = {"status": kind, "reason": last_err, "updated_at": int(time.time())}
+                    if on_key_states_updated:
+                        on_key_states_updated(states)
+            except Exception as exc:
+                last_err = str(exc)
+        fallback = _build_offline_fallback_metadata(
+            series_title, part_index, total_parts, niche, language, playlist_url,
+            is_short=is_short, exclude_movie_names=exclude_movie_names,
+            source_names=eff_source_names, blocked_terms=blocked_terms,
+        )
+        fallback["source"] = "offline_fallback"
+        fallback["note"] = f"All Gemini keys unavailable ({last_err}); used Offline SEO fallback."
+        return fallback
 
+    try:
+        parsed = _call_openai_compat(base_url=eff_base, api_key=eff_key, model=eff_model, prompt=prompt, frame_parts=parts_payload)
         normalized = normalize_youtube_metadata(
             parsed,
             series_title=series_title,
@@ -776,12 +1160,18 @@ def generate_ai_metadata_for_clip(
             total_parts=total_parts,
             playlist_url=playlist_url,
             is_short=is_short,
+            exclude_movie_names=exclude_movie_names,
+            source_names=eff_source_names,
+            blocked_terms=blocked_terms,
+            niche=niche,
         )
         normalized["source"] = prov
         return normalized
     except Exception as exc:
         fallback = _build_offline_fallback_metadata(
-            series_title, part_index, total_parts, niche, language, playlist_url, is_short=is_short
+            series_title, part_index, total_parts, niche, language, playlist_url,
+            is_short=is_short, exclude_movie_names=exclude_movie_names,
+            source_names=eff_source_names, blocked_terms=blocked_terms,
         )
         fallback["source"] = "offline_fallback"
         fallback["note"] = f"{prov} unavailable ({exc}); used smart template."
@@ -896,6 +1286,38 @@ def compute_schedule_timestamps(
     return results
 
 
+def _raise_youtube_http_error(exc: urllib.error.HTTPError, context: str):
+    raw_body = ""
+    try:
+        raw_body = exc.read().decode("utf-8", errors="replace")
+    except Exception:
+        raw_body = ""
+    reason = ""
+    api_msg = ""
+    try:
+        parsed = json.loads(raw_body) if raw_body.strip().startswith("{") else {}
+        err_obj = parsed.get("error") or {}
+        api_msg = str(err_obj.get("message") or "").strip()
+        errs = err_obj.get("errors") or []
+        if errs and isinstance(errs, list):
+            reason = str((errs[0] or {}).get("reason") or "").strip()
+    except Exception:
+        pass
+    low = f"{reason} {api_msg} {raw_body}".lower()
+    if "uploadlimitexceeded" in low or "exceeded the number of videos" in low:
+        raise RuntimeError(
+            "YouTube daily upload limit reached for this channel (HTTP 400 uploadLimitExceeded). "
+            "Wait up to 24h for YouTube's upload quota to reset or enable Intermediate Features in YouTube Studio."
+        ) from exc
+    if "invalidpublishat" in low:
+        raise RuntimeError(
+            f"YouTube rejected scheduled publishAt timestamp (HTTP {exc.code} invalidPublishAt): {api_msg or raw_body}"
+        ) from exc
+    detail = api_msg or raw_body.strip() or str(exc.reason or exc)
+    tag = f" ({reason})" if reason else ""
+    raise RuntimeError(f"YouTube API HTTP {exc.code}{tag} during {context}: {detail[:350]}") from exc
+
+
 def create_youtube_playlist(access_token: str, title: str, description: str = "", privacy_status: str = "public", api_base: str = YOUTUBE_API_BASE) -> dict:
     payload = {
         "snippet": {"title": title[:150], "description": description[:5000]},
@@ -908,8 +1330,11 @@ def create_youtube_playlist(access_token: str, title: str, description: str = ""
         headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        res = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        _raise_youtube_http_error(exc, "playlist creation")
     pid = res.get("id", "")
     return {"playlist_id": pid, "playlist_url": f"https://www.youtube.com/playlist?list={pid}" if pid else ""}
 
@@ -923,8 +1348,11 @@ def add_video_to_playlist(access_token: str, playlist_id: str, video_id: str, ap
         headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        _raise_youtube_http_error(exc, "playlist item attachment")
 
 
 def upload_custom_thumbnail(access_token: str, video_id: str, thumb_path: Path, thumb_url_base: str = YOUTUBE_THUMBNAIL_URL) -> bool:
@@ -938,8 +1366,15 @@ def upload_custom_thumbnail(access_token: str, video_id: str, thumb_path: Path, 
         headers={"Authorization": f"Bearer {access_token}", "Content-Type": mime},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return 200 <= resp.status < 300
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return 200 <= resp.status < 300
+    except urllib.error.HTTPError as exc:
+        _raise_youtube_http_error(exc, "thumbnail upload")
+
+
+class UploadPausedError(Exception):
+    """Raised cleanly when user pauses an in-flight upload job."""
 
 
 def upload_video_resumable(
@@ -959,9 +1394,12 @@ def upload_video_resumable(
     recording_date: str = "",
     is_short: bool = True,
     progress_cb=None,
+    cancel_check=None,
     upload_url_base: str = YOUTUBE_UPLOAD_URL,
     chunk_bytes: int = 4 * 1024 * 1024,
 ) -> dict:
+    if cancel_check and cancel_check():
+        raise UploadPausedError("Upload paused by user.")
     if not file_path.exists():
         raise FileNotFoundError(f"Clip file missing: {file_path}")
 
@@ -969,9 +1407,18 @@ def upload_video_resumable(
     license_clean = license_type if license_type in ("youtube", "creativeCommon") else "youtube"
 
     if publish_mode in ("scheduled", "interval", "daily_slots", "scheduled_interval", "scheduled_daily_slots") and publish_at_iso:
+        effective_pub_at = str(publish_at_iso).strip()
+        if upload_url_base == YOUTUBE_UPLOAD_URL:
+            try:
+                parsed_pub = datetime.fromisoformat(effective_pub_at.replace("Z", "+00:00"))
+                min_future = datetime.now(timezone.utc) + timedelta(minutes=2)
+                if parsed_pub < min_future:
+                    effective_pub_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                pass
         status_obj = {
             "privacyStatus": "private",
-            "publishAt": publish_at_iso,
+            "publishAt": effective_pub_at,
             "selfDeclaredMadeForKids": bool(made_for_kids),
             "containsSyntheticMedia": bool(contains_synthetic_media),
             "license": license_clean,
@@ -1021,8 +1468,11 @@ def upload_video_resumable(
         },
         method="POST",
     )
-    with urllib.request.urlopen(init_req, timeout=30) as resp:
-        session_uri = resp.headers.get("Location")
+    try:
+        with urllib.request.urlopen(init_req, timeout=30) as resp:
+            session_uri = resp.headers.get("Location")
+    except urllib.error.HTTPError as exc:
+        _raise_youtube_http_error(exc, "resumable upload init")
     if not session_uri:
         raise RuntimeError("YouTube resumable upload initialization returned no Location header.")
 
@@ -1035,6 +1485,8 @@ def upload_video_resumable(
     response_json = None
     with open(file_path, "rb") as f:
         while offset < file_size:
+            if cancel_check and cancel_check():
+                raise UploadPausedError("Upload paused by user.")
             f.seek(offset)
             chunk = f.read(chunk_bytes)
             end_byte = offset + len(chunk) - 1

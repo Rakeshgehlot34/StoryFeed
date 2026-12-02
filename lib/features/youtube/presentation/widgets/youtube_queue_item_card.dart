@@ -117,7 +117,9 @@ class YouTubeQueueItemCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Part ${item.partIndex}: ${item.title}',
+                        item.totalParts > 1
+                            ? 'Part ${item.partIndex}: ${item.title}'
+                            : item.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -128,6 +130,23 @@ class YouTubeQueueItemCard extends StatelessWidget {
                       Text(
                         '[$fmtLabel] ${_formatVisibility()} • ${item.tags.length} tags$extra',
                         style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.exceedsShortsCap &&
+                                item.effectiveFormat(cadence) !=
+                                    YouTubeVideoFormat.standardVideo
+                            ? 'Length: ${item.formattedDurationWithMs} • >180s uploads as Video'
+                            : 'Length: ${item.formattedDurationWithMs}${item.width > 0 && item.height > 0 ? ' • ${item.width}×${item.height}' : ''}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 11,
+                              color: item.exceedsShortsCap &&
+                                      item.effectiveFormat(cadence) !=
+                                          YouTubeVideoFormat.standardVideo
+                                  ? cs.error
+                                  : cs.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ],
                   ),

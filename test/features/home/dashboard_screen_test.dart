@@ -46,10 +46,24 @@ void main() {
 
     // Verify creator header
     expect(find.text('ShortsSplitter'), findsOneWidget);
-    // Verify Studio Tools Grid on Home Hub
+    // Verify Studio Tools Grid & Direct No-Split Upload CTA on Home Hub
+    expect(
+      find.text('Upload / Schedule to YouTube (No Split)'),
+      findsOneWidget,
+    );
     expect(find.text('Studio Tools'), findsOneWidget);
     expect(find.text('Shorts Maker'), findsOneWidget);
     expect(find.text('Custom Split'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('YouTube & AI Publish'),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
+    expect(find.text('YouTube & AI Publish'), findsOneWidget);
 
     await inMemoryDb.close();
   });

@@ -34,6 +34,7 @@ class YouTubePublishItem {
   final String studioUrl;
   final String errorMessage;
   final String aiSource;
+  final List<String> blockedTerms;
 
   const YouTubePublishItem({
     required this.partIndex,
@@ -68,6 +69,7 @@ class YouTubePublishItem {
     this.studioUrl = '',
     this.errorMessage = '',
     this.aiSource = 'template',
+    this.blockedTerms = const [],
   });
 
   YouTubeVideoFormat effectiveFormat(ScheduleCadenceConfig c) =>
@@ -99,6 +101,13 @@ class YouTubePublishItem {
   String effectiveRecordingDate(ScheduleCadenceConfig c) =>
       recordingDate.isNotEmpty ? recordingDate : c.recordingDate;
 
+  /// Formats seconds to `MM:SS.mmm (XXX.XXXs)` with exact millisecond precision.
+  static String formatDurationWithMs(double seconds) =>
+      formatYouTubeDurationWithMs(seconds);
+
+  String get formattedDurationWithMs => formatDurationWithMs(durationSeconds);
+  bool get exceedsShortsCap => durationSeconds > 180.0;
+
   bool resolveIsShort(ScheduleCadenceConfig c) {
     final fmt = effectiveFormat(c);
     if (fmt == YouTubeVideoFormat.shorts) return true;
@@ -109,6 +118,8 @@ class YouTubePublishItem {
   }
 
   YouTubePublishItem copyWith({
+    String? clipPath,
+    double? durationSeconds,
     int? width,
     int? height,
     bool? selected,
@@ -136,13 +147,14 @@ class YouTubePublishItem {
     String? studioUrl,
     String? errorMessage,
     String? aiSource,
+    List<String>? blockedTerms,
   }) {
     return YouTubePublishItem(
       partIndex: partIndex,
       totalParts: totalParts,
-      clipPath: clipPath,
+      clipPath: clipPath ?? this.clipPath,
       clipName: clipName,
-      durationSeconds: durationSeconds,
+      durationSeconds: durationSeconds ?? this.durationSeconds,
       width: width ?? this.width,
       height: height ?? this.height,
       selected: selected ?? this.selected,
@@ -182,6 +194,7 @@ class YouTubePublishItem {
       studioUrl: studioUrl ?? this.studioUrl,
       errorMessage: errorMessage ?? this.errorMessage,
       aiSource: aiSource ?? this.aiSource,
+      blockedTerms: blockedTerms ?? this.blockedTerms,
     );
   }
 
@@ -218,10 +231,12 @@ class YouTubePublishItem {
         'studioUrl': studioUrl,
         'errorMessage': errorMessage,
         'aiSource': aiSource,
+        'blockedTerms': blockedTerms,
       };
 
   factory YouTubePublishItem.fromJson(Map<String, Object?> json) {
     final rawTags = json['tags'];
+    final rawBlocked = json['blockedTerms'];
     final rawFmt = json['videoFormatOverride'] as String?;
     final rawPub = json['publishModeOverride'] as String?;
     final rawLic = json['licenseOverride'] as String?;
@@ -263,6 +278,9 @@ class YouTubePublishItem {
       studioUrl: json['studioUrl'] as String? ?? '',
       errorMessage: json['errorMessage'] as String? ?? '',
       aiSource: json['aiSource'] as String? ?? 'template',
+      blockedTerms: rawBlocked is List
+          ? rawBlocked.map((e) => e.toString()).toList()
+          : const [],
     );
   }
 }

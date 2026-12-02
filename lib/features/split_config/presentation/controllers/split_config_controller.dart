@@ -25,7 +25,6 @@ class SplitConfigController extends Notifier<SplitConfig> {
     final prefs = await SharedPreferences.getInstance();
 
     final savedDuration = prefs.getInt(AppConstants.prefKeyTargetDuration);
-    final savedModeStr = prefs.getString(AppConstants.prefKeyPreferredMode);
     final savedMerge = prefs.getBool(AppConstants.prefKeyMergeShortClip);
     final savedCanvasStr = prefs.getString(AppConstants.prefKeyCanvasFormat);
     final savedBgStr = prefs.getString(AppConstants.prefKeyBackgroundType);
@@ -36,6 +35,12 @@ class SplitConfigController extends Notifier<SplitConfig> {
     final savedAutoLabel = prefs.getBool(AppConstants.prefKeyOverlayAutoLabel);
     final savedTemplate = prefs.getString(AppConstants.prefKeyOverlayTemplate);
     final savedPosStr = prefs.getString(AppConstants.prefKeyOverlayPosition);
+    final savedFirstEnabled = prefs.getBool(
+      AppConstants.prefKeyOverlayFirstPartEnabled,
+    );
+    final savedFirstMsg = prefs.getString(
+      AppConstants.prefKeyOverlayFirstPartMessage,
+    );
     final savedMidEnabled = prefs.getBool(
       AppConstants.prefKeyOverlayMidPartsEnabled,
     );
@@ -62,10 +67,7 @@ class SplitConfigController extends Notifier<SplitConfig> {
       AppConstants.prefKeySinglePartFileNameMode,
     );
 
-    SplitMode mode = SplitMode.fast;
-    if (savedModeStr != null) {
-      mode = savedModeStr == 'precise' ? SplitMode.precise : SplitMode.fast;
-    }
+    const SplitMode mode = SplitMode.precise;
 
     CanvasFormat canvasFormat = CanvasFormat.shorts916;
     if (savedCanvasStr != null) {
@@ -135,6 +137,8 @@ class SplitConfigController extends Notifier<SplitConfig> {
       partLabelMode: partLabelMode,
       template: savedTemplate ?? 'Part {n}/{total}',
       position: overlayPos,
+      firstPartMessageEnabled: savedFirstEnabled ?? false,
+      firstPartMessage: savedFirstMsg ?? 'Watch Till The End!',
       midPartsMessageEnabled: savedMidEnabled ?? false,
       midPartsMessage: savedMidMsg ?? 'To Be Continued...',
       lastPartMessageEnabled: savedLastEnabled ?? false,
@@ -200,6 +204,14 @@ class SplitConfigController extends Notifier<SplitConfig> {
     _persistString(AppConstants.prefKeyOverlayTemplate, spec.template);
     _persistString(AppConstants.prefKeyOverlayPosition, spec.position.name);
     _persistBool(
+      AppConstants.prefKeyOverlayFirstPartEnabled,
+      spec.firstPartMessageEnabled,
+    );
+    _persistString(
+      AppConstants.prefKeyOverlayFirstPartMessage,
+      spec.firstPartMessage,
+    );
+    _persistBool(
       AppConstants.prefKeyOverlayMidPartsEnabled,
       spec.midPartsMessageEnabled,
     );
@@ -255,7 +267,7 @@ class SplitConfigController extends Notifier<SplitConfig> {
   }
 
   void resetForNewVideo() {
-    state = state.copyWith(trimRange: null, customBaseName: null);
+    state = state.copyWith(clearTrimRange: true, clearCustomBaseName: true);
   }
 
   TrimRange? get trimRange => state.trimRange;

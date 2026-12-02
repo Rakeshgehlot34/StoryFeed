@@ -168,3 +168,38 @@ enum YouTubeItemStatus {
     return YouTubeItemStatus.pending;
   }
 }
+
+/// Official YouTube Studio Data API category lookup table.
+const Map<String, String> kYouTubeCategories = {
+  '24': 'Entertainment',
+  '1': 'Film & Animation',
+  '22': 'People & Blogs',
+  '27': 'Education',
+  '20': 'Gaming',
+  '28': 'Science & Tech',
+  '23': 'Comedy',
+  '10': 'Music',
+  '17': 'Sports',
+  '26': 'Howto & Style',
+  '25': 'News & Politics',
+  '2': 'Autos & Vehicles',
+  '15': 'Pets & Animals',
+  '19': 'Travel & Events',
+};
+
+/// Official YouTube Studio metadata BCP-47 language lookup table.
+const Map<String, String> kYouTubeLanguages = {
+  '': 'Auto / Channel Default',
+  'en': 'English (en)',
+  'hi': 'Hindi (hi)',
+  'ta': 'Tamil (ta)',
+  'te': 'Telugu (te)',
+  'ml': 'Malayalam (ml)',
+  'kn': 'Kannada (kn)',
+  'es': 'Spanish (es)',
+  'pt': 'Portuguese (pt)',
+  'fr': 'French (fr)',
+  'de': 'German (de)',
+  'ar': 'Arabic (ar)',
+  'ja': 'Japanese (ja)',
+};

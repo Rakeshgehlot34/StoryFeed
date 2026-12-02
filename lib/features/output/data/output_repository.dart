@@ -166,6 +166,15 @@ class OutputRepository {
   }
 
   Future<void> deleteClip(String filePath) async {
+    if (filePath.startsWith('content://')) {
+      final deleted = await StorageBridge.deleteSafDocument(
+        documentUri: filePath,
+      );
+      if (deleted) {
+        AppLogger.info('Deleted content URI clip: $filePath');
+      }
+      return;
+    }
     final file = File(filePath);
     if (await file.exists()) {
       await file.delete();

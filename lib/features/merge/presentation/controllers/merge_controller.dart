@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/app_exception.dart';
 import '../../../../core/logger/app_logger.dart';
+import '../../../../core/utils/storage_bridge.dart';
 import '../../../jobs/domain/job_queue_controller.dart';
 import '../../../jobs/domain/models/job_record.dart';
 import '../../../output/presentation/controllers/output_controller.dart';
@@ -64,7 +65,10 @@ class MergeController extends Notifier<MergeState> {
   }
 
   /// Appends multiple video files to the merge sequence, probing their metadata.
-  Future<void> addVideos(List<String> filePaths) async {
+  Future<void> addVideos(
+    List<String> filePaths, {
+    Map<String, String>? fileNamesByPath,
+  }) async {
     if (filePaths.isEmpty) return;
 
     state = state.copyWith(isAnalyzing: true, clearErrorMessage: true);
@@ -75,9 +79,17 @@ class MergeController extends Notifier<MergeState> {
       for (final path in filePaths) {
         try {
           final meta = await processor.getMetadata(path);
-          final fileName = path.contains('/')
+          final resolvedName = await StorageBridge.resolveMediaDisplayName(
+            pathOrUri: path,
+            preferredName: fileNamesByPath?[path],
+          );
+          final fallbackName = path.contains('/')
               ? path.substring(path.lastIndexOf('/') + 1)
               : path;
+          final fileName =
+              (resolvedName != null && resolvedName.trim().isNotEmpty)
+                  ? resolvedName.trim()
+                  : fallbackName;
 
           final clip = MergeClipItem(
             id: 'clip_${DateTime.now().microsecondsSinceEpoch}_${newClips.length}',

@@ -44,7 +44,10 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     });
   }
 
-  void _openProjectResults(ProjectWithDetails project) {
+  void _openProjectResults(
+    ProjectWithDetails project, {
+    bool openYouTube = false,
+  }) {
     final clips = project.parts
         .where(
       (p) => p.outputUriOrPath != null && p.outputUriOrPath!.isNotEmpty,
@@ -65,6 +68,16 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     }).toList();
 
     ref.read(exportedClipsProvider.notifier).setClips(clips);
+    if (openYouTube) {
+      context.push(
+        AppRoutes.youtubePublish,
+        extra: <String, Object?>{
+          'clips': clips,
+          'baseName': project.source.displayName,
+        },
+      );
+      return;
+    }
     context.push(AppRoutes.results);
   }
 
@@ -290,12 +303,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                         );
                       }
                     },
-                    onConvertPart: (Part part) {
-                      context.push(AppRoutes.planReview);
-                    },
                     onContinueProject: () {
                       context.push(AppRoutes.planReview);
                     },
+                    onPublishYouTube: () =>
+                        _openProjectResults(p, openYouTube: true),
                   ),
                 ),
               );

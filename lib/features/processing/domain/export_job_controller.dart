@@ -401,7 +401,6 @@ class ExportJobController extends Notifier<ExportJobState> {
         );
       }
 
-      final isTwoStage = config.mode == SplitMode.fast;
       final settingsJson = jsonEncode({
         'targetDurationSeconds': config.targetDurationSeconds,
         'mode': config.mode.name,
@@ -415,7 +414,7 @@ class ExportJobController extends Notifier<ExportJobState> {
         ProjectsCompanion.insert(
           id: record.id,
           sourceId: sourceId,
-          workflowType: isTwoStage ? 'two_stage' : 'single_step',
+          workflowType: 'single_step',
           trimStartSeconds: Value(allSegments.first.startSeconds),
           trimEndSeconds: allSegments.last.endSeconds,
           settingsJson: settingsJson,
@@ -451,7 +450,7 @@ class ExportJobController extends Notifier<ExportJobState> {
         JobsCompanion.insert(
           id: record.id,
           projectId: record.id,
-          jobType: isTwoStage ? 'stage1_split' : 'single_step',
+          jobType: 'single_step',
           state: 'running',
           targetIndicesJson:
               jsonEncode(segmentsToProcess.map((s) => s.index).toList()),
@@ -478,9 +477,12 @@ class ExportJobController extends Notifier<ExportJobState> {
         currentClipIndex: 1,
         totalClips: segmentsToProcess.length,
         currentClipName: segmentsToProcess.first.formattedName,
-        stageLabel: config.mode == SplitMode.fast ? 'Splitting' : 'Encoding',
+        stageLabel: 'Encoding',
       ),
     );
+    ref
+        .read(projectOutputDirectoryProvider.notifier)
+        .setDirectory(effectiveOutputDir);
 
     unawaited(
       _runExportPipeline(
@@ -921,201 +923,214 @@ class ExportJobController extends Notifier<ExportJobState> {
     );
 
     final completedClips = List<ExportedClip>.from(record.completedClips);
+    var newlyRecordedInRun = 0;
     var latestRecord = record;
     var failureHandled = false;
     final totalToProcess = segmentsToProcess.length;
-    final isTwoStage = config.mode == SplitMode.fast;
 
     final jobStartTime = DateTime.now();
+    var eventChain = Future<void>.value();
 
     _processorSubscription = stream.listen(
-      (progress) async {
-        final now = DateTime.now();
-        final elapsed = now.difference(jobStartTime);
+      (progress) {
+        eventChain = eventChain.then((_) async {
+          if (completer.isCompleted) return;
+          final now = DateTime.now();
+          final elapsed = now.difference(jobStartTime);
 
-        final currentStage =
-            progress.stageLabel.isNotEmpty && progress.stageLabel != 'Idle'
-                ? progress.stageLabel
-                : (isTwoStage ? 'Splitting' : 'Encoding');
+          final currentStage =
+              progress.stageLabel.isNotEmpty && progress.stageLabel != 'Idle'
+                  ? progress.stageLabel
+                  : 'Encoding';
 
-        // Build per-part granular progress states (R4)
-        final partMap =
-            Map<int, PartProgressState>.from(progress.partProgressMap);
-        if (partMap.isEmpty) {
-          for (int idx = 0; idx < segmentsToProcess.length; idx++) {
-            final seg = segmentsToProcess[idx];
-            if (idx < progress.currentClipIndex - 1) {
-              partMap[seg.index] = PartProgressState(
-                partIndex: seg.index,
-                progress: 1.0,
-                stageLabel: 'Completed',
-              );
-            } else if (idx == progress.currentClipIndex - 1) {
-              partMap[seg.index] = PartProgressState(
-                partIndex: seg.index,
-                progress: progress.currentClipProgress,
-                stageLabel: currentStage,
-              );
-            } else {
-              partMap[seg.index] = PartProgressState(
-                partIndex: seg.index,
-                progress: 0.0,
-                stageLabel: 'Queued',
-              );
+          // Build per-part granular progress states (R4)
+          final partMap =
+              Map<int, PartProgressState>.from(progress.partProgressMap);
+          if (partMap.isEmpty) {
+            for (int idx = 0; idx < segmentsToProcess.length; idx++) {
+              final seg = segmentsToProcess[idx];
+              if (idx < progress.currentClipIndex - 1) {
+                partMap[seg.index] = PartProgressState(
+                  partIndex: seg.index,
+                  progress: 1.0,
+                  stageLabel: 'Completed',
+                );
+              } else if (idx == progress.currentClipIndex - 1) {
+                partMap[seg.index] = PartProgressState(
+                  partIndex: seg.index,
+                  progress: progress.currentClipProgress,
+                  stageLabel: currentStage,
+                );
+              } else {
+                partMap[seg.index] = PartProgressState(
+                  partIndex: seg.index,
+                  progress: 0.0,
+                  stageLabel: 'Queued',
+                );
+              }
             }
           }
-        }
 
-        // Calculate accurate remaining time (ETA)
-        Duration? eta;
-        final elapsedMs = elapsed.inMilliseconds;
-        if (elapsedMs > 1500 && progress.overallProgress < 1.0) {
-          if (progress.overallProgress > 0.005) {
-            final totalEstMs = elapsedMs / progress.overallProgress;
-            final remainingMs = (totalEstMs - elapsedMs).round();
-            if (remainingMs > 0 && remainingMs < 86400000) {
-              eta = Duration(milliseconds: remainingMs);
-            }
-          } else if (progress.currentClipIndex == 1 &&
-              progress.currentClipProgress > 0.03) {
-            final estClipMs = elapsedMs / progress.currentClipProgress;
-            final totalEstMs = estClipMs * totalToProcess;
-            final remainingMs = (totalEstMs - elapsedMs).round();
-            if (remainingMs > 0 && remainingMs < 86400000) {
-              eta = Duration(milliseconds: remainingMs);
+          // Calculate accurate remaining time (ETA)
+          Duration? eta;
+          final elapsedMs = elapsed.inMilliseconds;
+          if (elapsedMs > 1500 && progress.overallProgress < 1.0) {
+            if (progress.overallProgress > 0.005) {
+              final totalEstMs = elapsedMs / progress.overallProgress;
+              final remainingMs = (totalEstMs - elapsedMs).round();
+              if (remainingMs > 0 && remainingMs < 86400000) {
+                eta = Duration(milliseconds: remainingMs);
+              }
+            } else if (progress.currentClipIndex == 1 &&
+                progress.currentClipProgress > 0.03) {
+              final estClipMs = elapsedMs / progress.currentClipProgress;
+              final totalEstMs = estClipMs * totalToProcess;
+              final remainingMs = (totalEstMs - elapsedMs).round();
+              if (remainingMs > 0 && remainingMs < 86400000) {
+                eta = Duration(milliseconds: remainingMs);
+              }
             }
           }
-        }
 
-        final adjustedProgress = progress.copyWith(
-          currentClipIndex: progress.currentClipIndex,
-          totalClips: totalToProcess,
-          currentClipProgress: progress.currentClipProgress,
-          overallProgress: progress.overallProgress,
-          stageLabel: currentStage,
-          elapsed: elapsed,
-          eta: eta,
-          outputPaths: [
-            ...completedClips.map((c) => c.path),
-            ...progress.outputPaths,
-          ],
-          partProgressMap: partMap,
-        );
+          final adjustedProgress = progress.copyWith(
+            currentClipIndex: progress.currentClipIndex,
+            totalClips: totalToProcess,
+            currentClipProgress: progress.currentClipProgress,
+            overallProgress: progress.overallProgress,
+            stageLabel: currentStage,
+            elapsed: elapsed,
+            eta: eta,
+            outputPaths: [
+              ...completedClips.map((c) => c.path),
+              ...progress.outputPaths.skip(newlyRecordedInRun),
+            ],
+            partProgressMap: partMap,
+          );
 
-        state = state.copyWith(progress: adjustedProgress);
+          state = state.copyWith(progress: adjustedProgress);
 
-        final pct = (adjustedProgress.overallProgress * 100).toInt();
-        final clipPct = (adjustedProgress.currentClipProgress * 100).toInt();
-        final etaStr =
-            eta != null ? ' • ~${Formatters.formatDuration(eta)} left' : '';
-        final stageStr = adjustedProgress.stageLabel.isNotEmpty
-            ? '${adjustedProgress.stageLabel} • '
-            : '';
-        await ForegroundServiceManager.startOrUpdate(
-          title:
-              'Exporting Shorts (${adjustedProgress.currentClipIndex}/$totalToProcess) • $clipPct%',
-          message: '$stageStr${adjustedProgress.currentClipName}$etaStr',
-          progress: pct,
-        );
+          final pct = (adjustedProgress.overallProgress * 100).toInt();
+          final clipPct = (adjustedProgress.currentClipProgress * 100).toInt();
+          final etaStr =
+              eta != null ? ' • ~${Formatters.formatDuration(eta)} left' : '';
+          final stageStr = adjustedProgress.stageLabel.isNotEmpty
+              ? '${adjustedProgress.stageLabel} • '
+              : '';
+          await ForegroundServiceManager.startOrUpdate(
+            title:
+                'Exporting Shorts (${adjustedProgress.currentClipIndex}/$totalToProcess) • $clipPct%',
+            message: '$stageStr${adjustedProgress.currentClipName}$etaStr',
+            progress: pct,
+          );
 
-        // When a clip finishes processing, persist the updated state checkpoint and database row
-        if (progress.outputPaths.length >
-            (completedClips.length - record.completedClips.length)) {
-          final newPath = progress.outputPaths.last;
-          final finishedSegmentIndex = progress.outputPaths.length - 1;
-          if (finishedSegmentIndex >= 0 &&
-              finishedSegmentIndex < segmentsToProcess.length) {
-            final finishedSegment = segmentsToProcess[finishedSegmentIndex];
-            final partNum = finishedSegment.index;
-            final exportedClip = ExportedClip(
-              path: newPath,
-              fileName: p.basename(newPath),
-              partIndex: partNum,
-              totalParts: record.totalClips,
-              duration: Duration(
-                milliseconds: (finishedSegment.durationSeconds * 1000).toInt(),
-              ),
-              sizeInBytes: 0,
-              createdAt: DateTime.now(),
-            );
-            completedClips.add(exportedClip);
-
-            ref
-                .read(partItemsControllerProvider.notifier)
-                .markProcessed(partNum, newPath);
-
-            // Update SQLite Part stage and actual cut durations (R1 & R2)
-            try {
-              final partRepo = ref.read(partRepositoryProvider);
-              await partRepo.updatePartStageStatus(
-                projectId: record.id,
+          // Record each newly completed clip sequentially to avoid async duplicates.
+          while (progress.outputPaths.length > newlyRecordedInRun) {
+            final newPath = progress.outputPaths[newlyRecordedInRun];
+            final finishedSegmentIndex = newlyRecordedInRun;
+            newlyRecordedInRun++;
+            if (finishedSegmentIndex >= 0 &&
+                finishedSegmentIndex < segmentsToProcess.length) {
+              final finishedSegment = segmentsToProcess[finishedSegmentIndex];
+              final partNum = finishedSegment.index;
+              final clipDisplayName = finishedSegment.formattedName.isNotEmpty
+                  ? finishedSegment.formattedName
+                  : p.basename(newPath);
+              final exportedClip = ExportedClip(
+                path: newPath,
+                fileName: clipDisplayName,
                 partIndex: partNum,
-                stage: isTwoStage ? 'split' : 'converted',
-                status: 'idle',
-                outputUriOrPath: newPath,
-                actualStartSeconds: finishedSegment.startSeconds,
-                actualEndSeconds: finishedSegment.endSeconds,
-                actualDurationSeconds: finishedSegment.durationSeconds,
-                hasCapViolation: finishedSegment.durationSeconds >
-                    AppConstants.maxClipDurationSeconds,
+                totalParts: record.totalClips,
+                duration: Duration(
+                  milliseconds:
+                      (finishedSegment.durationSeconds * 1000).toInt(),
+                ),
+                sizeInBytes: 0,
+                createdAt: DateTime.now(),
               );
+              completedClips.add(exportedClip);
 
-              final jobRepo = ref.read(jobRepositoryProvider);
-              await jobRepo.updateJobProgress(
-                record.id,
-                (completedClips.length / totalToProcess).clamp(0.0, 1.0),
+              ref
+                  .read(partItemsControllerProvider.notifier)
+                  .markProcessed(partNum, newPath);
+
+              // Update SQLite Part stage and actual cut durations (R1 & R2)
+              try {
+                final partRepo = ref.read(partRepositoryProvider);
+                await partRepo.updatePartStageStatus(
+                  projectId: record.id,
+                  partIndex: partNum,
+                  stage: 'converted',
+                  status: 'idle',
+                  outputUriOrPath: newPath,
+                  actualStartSeconds: finishedSegment.startSeconds,
+                  actualEndSeconds: finishedSegment.endSeconds,
+                  actualDurationSeconds: finishedSegment.durationSeconds,
+                  hasCapViolation: finishedSegment.durationSeconds >
+                      AppConstants.maxClipDurationSeconds,
+                );
+
+                final jobRepo = ref.read(jobRepositoryProvider);
+                await jobRepo.updateJobProgress(
+                  record.id,
+                  (completedClips.length / totalToProcess).clamp(0.0, 1.0),
+                );
+                await jobRepo.logEvent(
+                  jobId: record.id,
+                  partIndex: partNum,
+                  stageLabel: 'Converted',
+                  progress:
+                      (completedClips.length / totalToProcess).clamp(0.0, 1.0),
+                  message: 'Saved $newPath',
+                );
+              } catch (e) {
+                AppLogger.warning(
+                  'Database update error on clip completion: $e',
+                );
+              }
+
+              latestRecord = latestRecord.copyWith(
+                completedClips: List.unmodifiable(completedClips),
+                currentClipIndex: completedClips.length + 1,
+                clearFailure: true,
               );
-              await jobRepo.logEvent(
-                jobId: record.id,
-                partIndex: partNum,
-                stageLabel: isTwoStage ? 'Split' : 'Converted',
-                progress:
-                    (completedClips.length / totalToProcess).clamp(0.0, 1.0),
-                message: 'Saved $newPath',
-              );
-            } catch (e) {
-              AppLogger.warning('Database update error on clip completion: $e');
+              state = state.copyWith(activeRecord: () => latestRecord);
+              await _persistJobRecord(latestRecord);
             }
-
-            latestRecord = latestRecord.copyWith(
-              completedClips: List.unmodifiable(completedClips),
-              currentClipIndex: completedClips.length + 1,
-              clearFailure: true,
-            );
-            state = state.copyWith(activeRecord: () => latestRecord);
-            await _persistJobRecord(latestRecord);
           }
-        }
 
-        if (adjustedProgress.status == ProcessingStatus.completed) {
-          await _onJobSucceeded(latestRecord, completedClips);
-          if (!completer.isCompleted) completer.complete(true);
-        } else if (adjustedProgress.status == ProcessingStatus.error) {
+          if (adjustedProgress.status == ProcessingStatus.completed) {
+            await _onJobSucceeded(latestRecord, completedClips);
+            if (!completer.isCompleted) completer.complete(true);
+          } else if (adjustedProgress.status == ProcessingStatus.error) {
+            if (!failureHandled) {
+              failureHandled = true;
+              await _onJobFailed(
+                adjustedProgress.errorMessage,
+                latestRecord,
+                segmentsToProcess,
+                progress.currentClipIndex,
+              );
+            }
+            if (!completer.isCompleted) completer.complete(false);
+          }
+        }).catchError((Object e, StackTrace st) {
+          AppLogger.warning('Unhandled error in export progress listener: $e');
+        });
+      },
+      onError: (Object err) {
+        eventChain = eventChain.then((_) async {
           if (!failureHandled) {
             failureHandled = true;
+            final fallbackSlot = newlyRecordedInRun + 1;
             await _onJobFailed(
-              adjustedProgress.errorMessage,
+              err.toString(),
               latestRecord,
               segmentsToProcess,
-              progress.currentClipIndex,
+              fallbackSlot,
             );
           }
           if (!completer.isCompleted) completer.complete(false);
-        }
-      },
-      onError: (Object err) async {
-        if (!failureHandled) {
-          failureHandled = true;
-          final fallbackSlot =
-              (completedClips.length - record.completedClips.length) + 1;
-          await _onJobFailed(
-            err.toString(),
-            latestRecord,
-            segmentsToProcess,
-            fallbackSlot,
-          );
-        }
-        if (!completer.isCompleted) completer.complete(false);
+        });
       },
       cancelOnError: true,
     );
@@ -1156,6 +1171,9 @@ class ExportJobController extends Notifier<ExportJobState> {
       if (completedClips.isNotEmpty) {
         ref.read(exportedClipsProvider.notifier).setClips(completedClips);
       }
+      ref
+          .read(projectOutputDirectoryProvider.notifier)
+          .setDirectory(record.outputDirectoryPath);
 
       final successCount =
           completedClips.isNotEmpty ? completedClips.length : record.totalClips;

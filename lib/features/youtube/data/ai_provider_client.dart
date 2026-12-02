@@ -121,6 +121,10 @@ class AiProviderClient {
             'defaultAudioLanguage': {'type': 'STRING'},
             'pinnedComment': {'type': 'STRING'},
             'containsSyntheticMedia': {'type': 'BOOLEAN'},
+            'detectedMediaNames': {
+              'type': 'ARRAY',
+              'items': {'type': 'STRING'},
+            },
           },
           'required': [
             'title',
@@ -145,7 +149,11 @@ class AiProviderClient {
       final res = await req.close().timeout(const Duration(seconds: 35));
       final body = await res.transform(utf8.decoder).join();
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('Gemini HTTP ${res.statusCode}', uri: uri);
+        throw AiHttpException(
+          statusCode: res.statusCode,
+          body: _shortErr(body),
+          uri: uri,
+        );
       }
       return AiResponseParser.parseGeminiResponse(body);
     } finally {
@@ -193,7 +201,7 @@ class AiProviderClient {
           {
             'role': 'system',
             'content':
-                'Return strictly valid JSON only with keys: title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage, pinnedComment, containsSyntheticMedia.',
+                'Return strictly valid JSON only with keys: title, description, tags, categoryId, defaultLanguage, defaultAudioLanguage, pinnedComment, containsSyntheticMedia, detectedMediaNames. Never mention movie, web-series, TV show, novel, book, anime, actor, author, or character names inside title, description, tags, or pinnedComment.',
           },
           {'role': 'user', 'content': userContent},
         ],
@@ -220,7 +228,11 @@ class AiProviderClient {
           throw _RetryableCompatException(res.statusCode, body);
         }
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          throw HttpException('OpenAI-compat HTTP ${res.statusCode}', uri: uri);
+          throw AiHttpException(
+            statusCode: res.statusCode,
+            body: _shortErr(body),
+            uri: uri,
+          );
         }
         return AiResponseParser.parseOpenAiCompatResponse(body);
       } finally {
@@ -242,6 +254,22 @@ class AiProviderClient {
     final clean = body.replaceAll(RegExp(r'\s+'), ' ').trim();
     return clean.length > 120 ? '${clean.substring(0, 120)}...' : clean;
   }
+}
+
+/// Typed HTTP error preserving provider status code & brief message for key failover.
+class AiHttpException implements Exception {
+  final int statusCode;
+  final String body;
+  final Uri uri;
+
+  const AiHttpException({
+    required this.statusCode,
+    required this.body,
+    required this.uri,
+  });
+
+  @override
+  String toString() => 'HTTP $statusCode: $body';
 }
 
 class _RetryableCompatException implements Exception {

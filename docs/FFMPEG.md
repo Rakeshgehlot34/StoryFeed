@@ -76,7 +76,7 @@ ffmpeg -y -ss 00:01:00.000 -to 00:02:00.000 -i input.mp4 \
   -c copy -avoid_negative_ts make_zero output_part_001.mp4
 ```
 - `-c copy`: Copies raw compressed H.264 packets directly without decoding.
-- `-avoid_negative_ts make_zero`: Shifts packet timestamps so clip starts at time `00:00:00`.
+- `-avoid_negative_ts make_zero`: Shifts packet timestamps so clip starts at time `00:00:00` without negative DTS/PTS edit-list offsets overflowing duration above `180.000s`. Re-encoding commands (`SplitCommandBuilder` and Web `build_ffmpeg_command`) also apply `-avoid_negative_ts make_zero` and cap Shorts-target `-t` output (`<= 179.5s` when planned near `180s`) alongside the default `1.0s` planner margin (`179.0s`). Furthermore, both Web (`prepare_shorts_safe_upload_clip`) and Mobile (`ShortsSafeTrimHelper.prepareIfNeeded`) inspect `-ignore_editlist 1` raw duration before YouTube upload and perform a fast `-c copy -t 178.900 -avoid_negative_ts make_zero` safety trim on 180s clips whose raw packet span exceeds `179.4s`.
 
 ### Recipe 2: Frame-Accurate Cut (Precise Mode)
 Re-encodes video frames with accurate seeking to land on the exact millisecond cut point:
@@ -153,7 +153,13 @@ I/ffmpeg-kit(12345): frame= 1800 fps= 84 q=24.0 size= 24576kB time=00:01:00.00 b
 ```
 
 ### Inspecting Execution Failures
-If FFmpeg fails, `FFmpegVideoProcessor` logs the return code and full session output to `AppLogger.error()` before throwing typed `ProcessingException`.
+If FFmpeg fails, `FFmpegVideoProcessor` captures live log lines plus `getAllLogsAsString()`, logs full details via `AppLogger.error()`, and includes the exit `returnCode` and concise root FFmpeg error line (or verification/timeout detail) inside `VideoProcessingException` so `ExportRecoveryDialog` displays actionable diagnostics directly in release builds.
+
+---
+
+### Stream Selection & Filter Graph Notes
+- `getMetadata` ignores `attached_pic` cover-art video streams and probes the `default` audio stream index (`-map 0:v:0` and `-map 0:a:{defaultAudioIndex}?`).
+- Overlay PNG inputs connect directly (`[v_base][1:v]overlay=0:0[outv]`) without intermediate `scale=in_w:in_h` filter nodes, and `ImageBackgroundSpec` `content://` URIs are streamed locally before execution.
 
 ---
 

@@ -9,7 +9,6 @@ on your computer before exporting to your phone.
 Uses standard Python library (no external pip dependencies needed) + system FFmpeg.
 """
 
-import cgi
 import http.server
 import json
 import mimetypes
@@ -18,10 +17,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import uuid
+from email.message import Message
 from pathlib import Path
 
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -32,6 +33,7 @@ from youtube_ai_service import (  # noqa: E402
     AI_PROVIDER_PRESETS,
     CATEGORY_CHOICES,
     LANGUAGE_CHOICES,
+    UploadPausedError,
     YOUTUBE_API_BASE,
     YOUTUBE_THUMBNAIL_URL,
     YOUTUBE_UPLOAD_URL,
@@ -41,12 +43,16 @@ from youtube_ai_service import (  # noqa: E402
     create_youtube_playlist,
     extract_auto_thumbnail,
     generate_ai_metadata_for_clip,
+    merge_gemini_keys,
     normalize_youtube_metadata,
+    parse_gemini_keys,
     resolve_is_short,
     test_ai_connection,
     upload_custom_thumbnail,
     upload_video_resumable,
 )
+from youtube_metadata_guard import derive_safe_playlist_title  # noqa: E402
+from youtube_seo_cache import YouTubeSeoCacheStore  # noqa: E402
 
 # Directories
 BASE_DIR = Path(__file__).resolve().parent
@@ -61,6 +67,7 @@ OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 THUMBS_DIR.mkdir(parents=True, exist_ok=True)
 YT_AI_STORE = YouTubeAiConfigStore(BASE_DIR)
+YT_SEO_CACHE = YouTubeSeoCacheStore(BASE_DIR / "temp" / "yt_seo_cache.db")
 
 # Asynchronous FFmpeg export job registry (eliminates long idle HTTP connections)
 JOBS_LOCK = threading.Lock()
@@ -101,6 +108,103 @@ FFPROBE = get_ffprobe_path()
 
 _PROBE_CACHE_LOCK = threading.Lock()
 _PROBE_CACHE = {}
+
+
+def probe_raw_uneditlisted_duration(file_path):
+    """
+    Probes true packet/track span ignoring MP4 `elst` edit lists (`-ignore_editlist 1`).
+    YouTube checks raw decoded/packet span rather than edit-list trims, so a nominal
+    180.000s clip with B-frame DTS shift (-0.083s) or AAC priming (-0.021s) reports
+    ~180.083s raw duration and triggers 3:01 standard-video classification.
+    """
+    cmd = [
+        FFPROBE,
+        "-ignore_editlist", "1",
+        "-v", "quiet",
+        "-print_format", "json",
+        "-show_format",
+        "-show_streams",
+        str(file_path),
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        data = json.loads(res.stdout)
+    except Exception:
+        return 0.0
+
+    candidates = []
+    fmt = data.get("format") or {}
+    try:
+        fd = float(fmt.get("duration") or 0.0)
+        if fd > 0.0:
+            candidates.append(fd)
+    except (TypeError, ValueError):
+        pass
+    for st in data.get("streams") or []:
+        try:
+            sd = float(st.get("duration") or 0.0)
+            ss = float(st.get("start_time") or 0.0)
+            if sd > 0.0:
+                candidates.append(sd + max(0.0, ss))
+        except (TypeError, ValueError):
+            pass
+    return round(max(candidates), 3) if candidates else 0.0
+
+
+def prepare_shorts_safe_upload_clip(clip_path: Path, nominal_duration: float = 0.0):
+    """
+    Ensures any clip uploaded as a YouTube Short has raw un-edited duration strictly
+    below 179.5s (by stream-copy trimming tail packets past 178.900s with
+    `-avoid_negative_ts make_zero`) so YouTube never rounds 180.083s up to 3:01.
+    Returns `(upload_path, should_delete_after_upload)`.
+    """
+    raw_probe = probe_raw_uneditlisted_duration(clip_path)
+    eff_dur = max(float(nominal_duration or 0.0), float(raw_probe or 0.0))
+    if eff_dur <= 179.4 or eff_dur > 182.0:
+        return clip_path, False
+
+    tmp_out = THUMBS_DIR / f"shorts_safe_{uuid.uuid4().hex[:10]}.mp4"
+    copy_cmd = [
+        FFMPEG, "-y", "-v", "error",
+        "-i", str(clip_path),
+        "-t", "178.900",
+        "-map", "0:v:0", "-map", "0:a?",
+        "-c", "copy",
+        "-avoid_negative_ts", "make_zero",
+        "-movflags", "+faststart",
+        str(tmp_out),
+    ]
+    try:
+        res = subprocess.run(copy_cmd, capture_output=True, text=True)
+        if res.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 2048:
+            trimmed_raw = probe_raw_uneditlisted_duration(tmp_out)
+            if 0.0 < trimmed_raw <= 179.5:
+                return tmp_out, True
+
+        # Rare GOP/editlist edge case: fast single-pass zero-B-frame re-encode tail guard
+        enc_cmd = [
+            FFMPEG, "-y", "-v", "error",
+            "-i", str(clip_path),
+            "-t", "178.900",
+            "-map", "0:v:0", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-bf", "0",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            "-avoid_negative_ts", "make_zero",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ]
+        res_enc = subprocess.run(enc_cmd, capture_output=True, text=True)
+        if res_enc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 2048:
+            return tmp_out, True
+    except Exception:
+        pass
+    try:
+        if tmp_out.exists():
+            tmp_out.unlink()
+    except OSError:
+        pass
+    return clip_path, False
 
 
 def probe_video(file_path, verify_tail=True):
@@ -240,13 +344,21 @@ def probe_video(file_path, verify_tail=True):
     size_bytes = int(format_info.get("size", os.path.getsize(file_path)))
     size_mb = f"{size_bytes / (1024 * 1024):.2f} MB"
 
+    raw_duration = duration
+    if 178.0 <= duration <= 182.5:
+        probed_raw = probe_raw_uneditlisted_duration(file_path)
+        if probed_raw > 0.0:
+            raw_duration = max(duration, probed_raw)
+
     result_meta = {
         "filepath": str(file_path),
         "filename": os.path.basename(file_path),
         "width": width,
         "height": height,
-        "duration": round(duration, 2),
-        "duration_formatted": f"{int(duration // 60)}:{int(duration % 60):02d}",
+        "duration": round(duration, 3),
+        "raw_duration": round(raw_duration, 3),
+        "duration_ms": int(round(duration * 1000)),
+        "duration_formatted": f"{int(duration // 60)}:{int(duration % 60):02d}.{int(round((duration % 1) * 1000)):03d}",
         "fps": fps,
         "aspect_ratio": aspect_ratio,
         "has_video": video_stream is not None,
@@ -269,12 +381,24 @@ def probe_video(file_path, verify_tail=True):
     return dict(result_meta)
 
 
-def plan_clips(source_duration, split_duration, trim_start=0.0, trim_end=None, merge_remainder=True, base_name="video"):
+MAX_SHORTS_DURATION_SECONDS = 180.0
+DEFAULT_SHORTS_MARGIN_SECONDS = 1.0
+
+
+def plan_clips(
+    source_duration,
+    split_duration,
+    trim_start=0.0,
+    trim_end=None,
+    merge_remainder=True,
+    base_name="video",
+    shorts_margin=DEFAULT_SHORTS_MARGIN_SECONDS,
+):
     """
     Computes clip segments strictly according to ShortsSplitter rules:
     - Zero gaps, zero overlaps
-    - Hard 180s cap per clip
-    - Trailing remainder < 3.0s merged into penultimate clip if sum <= 180s
+    - Default 1.0s safety margin under 180s (179.0s effective max) so AAC/MP4 headers never push YouTube Shorts to 3:01
+    - Trailing remainder < 3.0s merged into penultimate clip if sum <= effective cap
     """
     if trim_end is None or trim_end <= 0 or trim_end > source_duration:
         trim_end = source_duration
@@ -282,7 +406,11 @@ def plan_clips(source_duration, split_duration, trim_start=0.0, trim_end=None, m
     trim_end = min(source_duration, float(trim_end))
     active_duration = max(0.0, trim_end - trim_start)
 
-    if split_duration <= 0 or split_duration >= active_duration:
+    margin = max(0.0, min(5.0, float(DEFAULT_SHORTS_MARGIN_SECONDS if shorts_margin is None else shorts_margin)))
+    effective_cap = max(1.0, MAX_SHORTS_DURATION_SECONDS - margin)
+    effective_split = min(float(split_duration), effective_cap) if float(split_duration or 0) > 0 else 0.0
+
+    if effective_split <= 0 or effective_split >= active_duration:
         return [{
             "index": 1,
             "start": round(trim_start, 3),
@@ -296,8 +424,10 @@ def plan_clips(source_duration, split_duration, trim_start=0.0, trim_end=None, m
     index = 1
 
     while current_time < trim_end:
-        end_time = min(current_time + split_duration, trim_end)
+        end_time = min(current_time + effective_split, trim_end)
         dur = end_time - current_time
+        if dur <= 0.05:
+            break
         segments.append({
             "index": index,
             "start": round(current_time, 3),
@@ -308,13 +438,19 @@ def plan_clips(source_duration, split_duration, trim_start=0.0, trim_end=None, m
         current_time = end_time
         index += 1
 
-    if merge_remainder and len(segments) > 1:
+    if len(segments) > 1:
         last = segments[-1]
         penultimate = segments[-2]
-        if last["duration"] < 3.0 and (penultimate["duration"] + last["duration"]) <= 180.0:
+        if merge_remainder and last["duration"] < 3.0 and (penultimate["duration"] + last["duration"]) <= effective_cap:
             penultimate["duration"] = round(penultimate["duration"] + last["duration"], 3)
             penultimate["end"] = last["end"]
             segments.pop()
+        elif last["duration"] < 1.0 and penultimate["duration"] > 2.0:
+            adjusted_cut = round(trim_end - 1.0, 3)
+            penultimate["end"] = adjusted_cut
+            penultimate["duration"] = round(adjusted_cut - penultimate["start"], 3)
+            last["start"] = adjusted_cut
+            last["duration"] = round(trim_end - adjusted_cut, 3)
 
     return segments
 
@@ -615,7 +751,10 @@ def build_ffmpeg_command(
             if overlay_png:
                 cmd.extend(["-i", overlay_png])
 
-    cmd.extend(["-t", f"{duration:.3f}"])
+    safe_duration = float(duration)
+    if 179.5 < safe_duration <= MAX_SHORTS_DURATION_SECONDS and aspect_ratio != "16:9":
+        safe_duration = 179.5
+    cmd.extend(["-t", f"{safe_duration:.3f}"])
 
     if overlay_png:
         # Complex filter overlay with PNG
@@ -695,6 +834,7 @@ def build_ffmpeg_command(
         "-g", "48",
         "-keyint_min", "24",
         "-pix_fmt", "yuv420p",
+        "-avoid_negative_ts", "make_zero",
         "-c:a", "aac",
         "-b:a", audio_bitrate,
         "-ac", "2",
@@ -946,13 +1086,32 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
 
+    def _resolve_output_asset_by_url_suffix(self, raw_suffix: str):
+        """Resolves URL-encoded clip path (supports subfolder paths & glob fallback safely)."""
+        rel = urllib.parse.unquote(str(raw_suffix or "")).lstrip("/")
+        if not rel or ".." in Path(rel).parts:
+            return None
+        base_resolved = OUTPUTS_DIR.resolve()
+        direct = (OUTPUTS_DIR / rel).resolve()
+        try:
+            direct.relative_to(base_resolved)
+            if direct.exists() and direct.is_file():
+                return direct
+        except ValueError:
+            return None
+        leaf = Path(rel).name
+        if leaf:
+            for cand in OUTPUTS_DIR.rglob("*"):
+                if cand.is_file() and cand.name == leaf:
+                    return cand
+        return None
+
     def do_HEAD(self):
         url = urllib.parse.urlparse(self.path)
         path = url.path
         if path.startswith("/api/video/"):
-            clip_name = path[len("/api/video/"):]
-            clip_path = OUTPUTS_DIR / clip_name
-            if clip_path.exists():
+            clip_path = self._resolve_output_asset_by_url_suffix(path[len("/api/video/"):])
+            if clip_path and clip_path.exists():
                 file_size = clip_path.stat().st_size
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
@@ -1017,6 +1176,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_existing_clips(url)
             return
 
+        if path == "/api/outputs/folders":
+            self.handle_list_output_folders()
+            return
+
         if path == "/api/youtube/status":
             self.handle_youtube_status()
             return
@@ -1043,13 +1206,11 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path.startswith("/api/video/"):
-            clip_name = path[len("/api/video/"):]
-            clip_path = OUTPUTS_DIR / clip_name
-            if not clip_path.exists():
-                found = list(OUTPUTS_DIR.glob(f"**/{clip_name}"))
-                if found:
-                    clip_path = found[0]
-            self.stream_video(clip_path)
+            clip_path = self._resolve_output_asset_by_url_suffix(path[len("/api/video/"):])
+            if clip_path and clip_path.exists():
+                self.stream_video(clip_path)
+            else:
+                self.send_error(404, "File not found")
             return
 
         if path == "/api/video_raw":
@@ -1062,13 +1223,8 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path.startswith("/api/download/"):
-            clip_name = path[len("/api/download/"):]
-            clip_path = OUTPUTS_DIR / clip_name
-            if not clip_path.exists():
-                found = list(OUTPUTS_DIR.glob(f"**/{clip_name}"))
-                if found:
-                    clip_path = found[0]
-            if clip_path.exists():
+            clip_path = self._resolve_output_asset_by_url_suffix(path[len("/api/download/"):])
+            if clip_path and clip_path.exists():
                 self.download_file(clip_path)
             else:
                 self.send_error(404, "File not found")
@@ -1124,6 +1280,18 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_ai_test_connection()
             return
 
+        if path == "/api/ai/reset_keys":
+            self.handle_ai_reset_keys()
+            return
+
+        if path == "/api/ai/seo_cache_save":
+            self.handle_ai_seo_cache_save()
+            return
+
+        if path == "/api/ai/seo_cache_get":
+            self.handle_ai_seo_cache_get()
+            return
+
         if path == "/api/youtube/schedule_slots":
             self.handle_youtube_schedule_slots()
             return
@@ -1136,6 +1304,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_youtube_publish_single_start()
             return
 
+        if path == "/api/youtube/pause":
+            self.handle_youtube_pause()
+            return
+
         if path == "/api/youtube/extract_thumbnail":
             self.handle_youtube_extract_thumbnail()
             return
@@ -1146,39 +1318,173 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         self.send_error(404, "Endpoint not found")
 
-    def handle_upload(self):
-        """Handles video file upload using multipart/form-data."""
+    @staticmethod
+    def _parse_content_disposition(header_val: str) -> tuple[str, str | None]:
+        msg = Message()
+        msg["content-disposition"] = header_val
+        params = msg.get_params(header="content-disposition") or []
+        param_map = {k.lower(): v for k, v in params[1:] if isinstance(k, str)}
+        return param_map.get("name", ""), param_map.get("filename")
+
+    def _parse_multipart_streaming(self, content_type: str, content_length: int, temp_dir: Path):
+        msg = Message()
+        msg["content-type"] = content_type
+        boundary = msg.get_param("boundary")
+        if not boundary:
+            raise ValueError("Missing multipart boundary")
+        boundary_bytes = boundary.encode("latin-1") if isinstance(boundary, str) else boundary
+        marker = b"--" + boundary_bytes
+        part_sep = b"\r\n" + marker
+
+        fields = {}
+        uploaded_files = []
+        remaining = content_length
+        buf = b""
+        chunk_size = 256 * 1024
+
+        def _read_more():
+            nonlocal remaining, buf
+            if remaining <= 0:
+                return False
+            to_read = min(chunk_size, remaining)
+            data = self.rfile.read(to_read)
+            if not data:
+                remaining = 0
+                return False
+            remaining -= len(data)
+            buf += data
+            return True
+
+        # Advance to initial boundary
+        while marker not in buf:
+            if not _read_more():
+                return fields, uploaded_files
+        start_pos = buf.index(marker) + len(marker)
+        buf = buf[start_pos:]
+
+        while True:
+            while len(buf) < 4 and _read_more():
+                pass
+            if buf.startswith(b"--"):
+                break
+            if buf.startswith(b"\r\n"):
+                buf = buf[2:]
+            while b"\r\n\r\n" not in buf:
+                if not _read_more():
+                    return fields, uploaded_files
+            hdr_end = buf.index(b"\r\n\r\n")
+            hdr_raw = buf[:hdr_end].decode("utf-8", errors="replace")
+            buf = buf[hdr_end + 4:]
+
+            field_name = ""
+            filename = None
+            for line in hdr_raw.split("\r\n"):
+                if line.lower().startswith("content-disposition:"):
+                    field_name, filename = self._parse_content_disposition(line.split(":", 1)[1].strip())
+
+            if filename is not None and field_name:
+                fd, tmp_name = tempfile.mkstemp(prefix="up_", dir=str(temp_dir))
+                os.close(fd)
+                tmp_path = Path(tmp_name)
+                with open(tmp_path, "wb") as out_f:
+                    while True:
+                        idx = buf.find(part_sep)
+                        if idx >= 0:
+                            out_f.write(buf[:idx])
+                            buf = buf[idx + len(part_sep):]
+                            break
+                        safe_len = len(buf) - (len(part_sep) + 4)
+                        if safe_len > 0:
+                            out_f.write(buf[:safe_len])
+                            buf = buf[safe_len:]
+                        if not _read_more():
+                            out_f.write(buf)
+                            buf = b""
+                            break
+                uploaded_files.append((field_name, filename, tmp_path))
+            else:
+                val_bytes = bytearray()
+                while True:
+                    idx = buf.find(part_sep)
+                    if idx >= 0:
+                        val_bytes.extend(buf[:idx])
+                        buf = buf[idx + len(part_sep):]
+                        break
+                    safe_len = len(buf) - (len(part_sep) + 4)
+                    if safe_len > 0 and len(val_bytes) < 2 * 1024 * 1024:
+                        val_bytes.extend(buf[:safe_len])
+                        buf = buf[safe_len:]
+                    if not _read_more():
+                        val_bytes.extend(buf)
+                        buf = b""
+                        break
+                if field_name:
+                    fields[field_name] = bytes(val_bytes).decode("utf-8", errors="replace")
+
+        return fields, uploaded_files
+
+    def _read_multipart_upload(self, temp_dir: Path):
         content_type = self.headers.get("Content-Type", "")
         if not content_type.startswith("multipart/form-data"):
             self.send_json({"error": "Expected multipart/form-data"}, status=400)
-            return
-
-        form = cgi.FieldStorage(
-            fp=self.rfile,
-            headers=self.headers,
-            environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": content_type}
-        )
-
-        if "file" not in form:
+            return None
+        try:
+            content_length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            content_length = 0
+        if content_length <= 0:
+            self.send_json({"error": "Invalid Content-Length"}, status=400)
+            return None
+        try:
+            fields, uploaded_files = self._parse_multipart_streaming(
+                content_type, content_length, temp_dir
+            )
+        except Exception as exc:
+            self.send_json({"error": f"Multipart parse error: {exc}"}, status=400)
+            return None
+        file_entry = next((e for e in uploaded_files if e[0] == "file"), None)
+        if not file_entry or not file_entry[1]:
             self.send_json({"error": "No file field in form"}, status=400)
-            return
+            return None
+        return fields, file_entry[1], file_entry[2]
 
-        file_item = form["file"]
-        if not file_item.filename:
-            self.send_json({"error": "Empty filename"}, status=400)
-            return
+    def handle_upload(self):
+        """Handles video file upload using streaming stdlib multipart/form-data."""
+        with tempfile.TemporaryDirectory(dir=str(UPLOADS_DIR)) as tmp_dir:
+            parsed = self._read_multipart_upload(Path(tmp_dir))
+            if not parsed:
+                return
+            fields, raw_filename, tmp_path = parsed
 
-        safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(file_item.filename))
-        out_path = UPLOADS_DIR / safe_name
-        with open(out_path, "wb") as f:
-            shutil.copyfileobj(file_item.file, f, length=1024 * 1024)
+            safe_name = os.path.basename(raw_filename)
+            if not safe_name or safe_name.startswith("."):
+                safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(raw_filename))
+            else:
+                safe_name = re.sub(r'[\\/:*?"<>|]', '_', safe_name).strip()
+            dest_mode = (fields.get("dest") or "").strip().lower()
+            folder_raw = (fields.get("folder_name") or "").strip()
+            if dest_mode == "outputs":
+                existing_dir = self._resolve_output_folder_dir(folder_raw, create_missing=True)
+                safe_folder = existing_dir.name
+                out_path = existing_dir / safe_name
+            else:
+                safe_folder = ""
+                out_path = UPLOADS_DIR / re.sub(r'[^a-zA-Z0-9_.-]', '_', safe_name)
 
-        meta = probe_video(out_path)
+            shutil.move(str(tmp_path), str(out_path))
+
+        meta = probe_video(out_path, verify_tail=(dest_mode != "outputs"))
         if not meta:
             self.send_json({"error": "Uploaded file is not a valid video"}, status=400)
             return
 
-        meta["sample_url"] = f"/api/video_raw?path={urllib.parse.quote(str(out_path))}"
+        meta["folder_name"] = safe_folder
+        if dest_mode == "outputs":
+            rel_url = out_path.relative_to(OUTPUTS_DIR).as_posix()
+            meta["url"] = f"/api/video/{urllib.parse.quote(rel_url)}"
+            meta["download_url"] = f"/api/download/{urllib.parse.quote(rel_url)}"
+        else:
+            meta["sample_url"] = f"/api/video_raw?path={urllib.parse.quote(str(out_path))}"
         self.send_json({"success": True, "metadata": meta})
 
     def handle_probe(self):
@@ -1211,6 +1517,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         if trim_end is not None:
             trim_end = float(trim_end)
         merge_remainder = bool(data.get("merge_remainder", True))
+        shorts_margin = float(data.get("shorts_margin", DEFAULT_SHORTS_MARGIN_SECONDS))
         custom_base = data.get("custom_base_name") or Path(file_path).stem
         custom_base = re.sub(r'[^a-zA-Z0-9_-]', '_', custom_base)
 
@@ -1225,7 +1532,8 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             trim_start=trim_start,
             trim_end=trim_end,
             merge_remainder=merge_remainder,
-            base_name=custom_base
+            base_name=custom_base,
+            shorts_margin=shorts_margin,
         )
         self.send_json({
             "success": True,
@@ -1255,6 +1563,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             JOBS[job_id] = {
                 "job_id": job_id,
                 "status": "running",
+                "pause_requested": False,
                 "progress": 0,
                 "fps": None,
                 "speed": None,
@@ -1264,6 +1573,11 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "error": None,
                 "status_code": 200,
             }
+
+        def _is_pause_requested():
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                return bool(job and job.get("pause_requested"))
 
         def _progress_cb(pct, fps_val, speed_val):
             with JOBS_LOCK:
@@ -1317,50 +1631,145 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         snapshot["elapsed_sec"] = round(time.time() - snapshot.get("started_at", time.time()), 1)
         self.send_json(snapshot)
 
+    def _resolve_output_folder_dir(self, folder_raw: str, create_missing: bool = False):
+        """Resolves a safe single-level folder inside OUTPUTS_DIR (exact name first, then sanitized)."""
+        clean_raw = Path(str(folder_raw or "")).name.strip()
+        if not clean_raw or clean_raw in (".", ".."):
+            clean_raw = "Custom_Upload" if create_missing else ""
+        if not clean_raw:
+            return None
+        base_resolved = OUTPUTS_DIR.resolve()
+        cand_exact = (OUTPUTS_DIR / clean_raw).resolve()
+        try:
+            if cand_exact.parent == base_resolved:
+                if cand_exact.exists() and cand_exact.is_dir():
+                    return cand_exact
+        except OSError:
+            pass
+        safe_folder = re.sub(r'[^a-zA-Z0-9_-]', '_', clean_raw)
+        cand_safe = (OUTPUTS_DIR / safe_folder).resolve()
+        try:
+            if cand_safe.parent == base_resolved:
+                if cand_safe.exists() and cand_safe.is_dir():
+                    return cand_safe
+                if create_missing:
+                    # Prefer readable exact folder name with disallowed chars replaced minimally
+                    clean_create = re.sub(r'[\\/:*?"<>|]+', '_', clean_raw).strip(" .") or safe_folder
+                    cand_create = (OUTPUTS_DIR / clean_create).resolve()
+                    if cand_create.parent == base_resolved:
+                        cand_create.mkdir(parents=True, exist_ok=True)
+                        return cand_create
+        except OSError:
+            pass
+        return None
+
+    def _collect_valid_videos_recursive(self, folder_dir: Path):
+        """Recursively collects all non-hidden playable video files inside folder_dir."""
+        video_exts = (".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v")
+        found = []
+        folder_resolved = folder_dir.resolve()
+        for clip_path in folder_dir.rglob("*"):
+            if not clip_path.is_file():
+                continue
+            try:
+                rel_parts = clip_path.resolve().relative_to(folder_resolved).parts
+            except (OSError, ValueError):
+                continue
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            if not clip_path.name.lower().endswith(video_exts):
+                continue
+            try:
+                stat = clip_path.stat()
+            except OSError:
+                continue
+            if stat.st_size < 512:
+                continue
+            found.append((clip_path, stat))
+        return found
+
+    def handle_list_output_folders(self):
+        """Lists all exported / local upload subfolders in OUTPUTS_DIR recursively."""
+        folders = []
+        if OUTPUTS_DIR.exists():
+            for entry in OUTPUTS_DIR.iterdir():
+                if not entry.is_dir() or entry.name.startswith("."):
+                    continue
+                clips = self._collect_valid_videos_recursive(entry)
+                if not clips:
+                    continue
+                latest_mtime = max(st.st_mtime for _, st in clips)
+                folders.append({
+                    "folder_name": entry.name,
+                    "clip_count": len(clips),
+                    "updated_at": int(latest_mtime),
+                })
+        folders.sort(key=lambda x: x["updated_at"], reverse=True)
+        self.send_json({"success": True, "folders": folders})
+
     def handle_existing_clips(self, url):
-        """Lists already exported valid .mp4 clips inside OUTPUTS_DIR/<folder_name> for safe resume."""
+        """Lists ALL valid video clips recursively inside OUTPUTS_DIR/<folder_name> without dropping distinct videos."""
         query = urllib.parse.parse_qs(url.query)
         folder_raw = (query.get("folder_name", [""])[0] or "").strip()
         if not folder_raw:
             self.send_json({"clips": []})
             return
 
-        safe_folder = re.sub(r'[^a-zA-Z0-9_-]', '_', folder_raw)
-        target_dir = OUTPUTS_DIR / safe_folder
-        if not target_dir.exists() or not target_dir.is_dir():
+        target_dir = self._resolve_output_folder_dir(folder_raw, create_missing=False)
+        if not target_dir or not target_dir.exists() or not target_dir.is_dir():
             self.send_json({"clips": []})
             return
 
-        part_re = re.compile(r"_part_(\d+)(?:_\d+)?\.mp4$", re.IGNORECASE)
-        latest_by_idx = {}
-        for clip_path in target_dir.glob("*.mp4"):
-            if clip_path.name.startswith("."):
-                continue
+        part_re = re.compile(r"_part_(\d+)(?:_short)?(?:_\d+)?\.[a-z0-9]+$", re.IGNORECASE)
+        deduped_parts = {}
+        loose_videos = []
+        for clip_path, stat in sorted(self._collect_valid_videos_recursive(target_dir), key=lambda pair: str(pair[0]).lower()):
+            rel_parent = str(clip_path.parent.relative_to(target_dir))
             m = part_re.search(clip_path.name)
-            if not m:
-                continue
-            idx = int(m.group(1))
-            try:
-                stat = clip_path.stat()
-            except OSError:
-                continue
-            if stat.st_size < 2048:
-                continue
-            prev = latest_by_idx.get(idx)
-            if prev is None or stat.st_mtime > prev[0]:
-                latest_by_idx[idx] = (stat.st_mtime, clip_path)
+            if m:
+                idx = int(m.group(1))
+                # Deduplicate ONLY timestamped re-runs of the SAME base stem in the SAME subfolder
+                stem_prefix = clip_path.name[:m.start()].lower()
+                dedup_key = (rel_parent, stem_prefix, idx)
+                prev = deduped_parts.get(dedup_key)
+                if prev is None or stat.st_mtime > prev[0]:
+                    deduped_parts[dedup_key] = (stat.st_mtime, idx, rel_parent, stem_prefix, clip_path)
+            else:
+                loose_videos.append(clip_path)
 
+        ordered_parts = sorted(
+            deduped_parts.values(),
+            key=lambda item: (item[1], item[2], item[3], item[4].name.lower()),
+        )
+        ordered_entries = [(item[1], item[4]) for item in ordered_parts]
+        # Avoid duplicate sequential numbering if two series both had _part_001
+        has_part_collisions = len({item[1] for item in ordered_parts}) < len(ordered_parts)
+        if has_part_collisions:
+            ordered_entries = [(pos + 1, item[4]) for pos, item in enumerate(ordered_parts)]
+
+        next_idx = (max(idx for idx, _ in ordered_entries) + 1) if ordered_entries else 1
+        for vp in sorted(loose_videos, key=lambda p: str(p.relative_to(target_dir)).lower()):
+            ordered_entries.append((next_idx, vp))
+            next_idx += 1
+
+        cached_map = YT_SEO_CACHE.get_folder_seo_map(
+            target_dir.name,
+            [cp.name for _, cp in ordered_entries],
+        )
         clips = []
-        for idx in sorted(latest_by_idx.keys()):
-            _, clip_path = latest_by_idx[idx]
+        for idx, clip_path in ordered_entries:
             clip_meta = probe_video(clip_path, verify_tail=False)
             if not clip_meta or not clip_meta.get("has_video"):
                 continue
+            rel_from_outputs = clip_path.relative_to(OUTPUTS_DIR).as_posix()
+            quoted_rel = urllib.parse.quote(rel_from_outputs)
+            cached = cached_map.get(clip_path.name)
             clips.append({
                 "index": idx,
                 "name": clip_path.name,
                 "start": 0.0,
                 "duration": clip_meta["duration"],
+                "raw_duration": clip_meta.get("raw_duration", clip_meta["duration"]),
                 "resolution": f"{clip_meta['width']}x{clip_meta['height']}",
                 "aspect_ratio": clip_meta["aspect_ratio"],
                 "size_mb": clip_meta["size_mb"],
@@ -1368,13 +1777,14 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "has_audio": clip_meta["has_audio"],
                 "video_codec": clip_meta["video_codec"],
                 "overlay_text": None,
-                "url": f"/api/video/{clip_path.name}",
-                "download_url": f"/api/download/{clip_path.name}",
+                "cached_seo": cached,
+                "url": f"/api/video/{quoted_rel}",
+                "download_url": f"/api/download/{quoted_rel}",
                 "processing_time": "saved",
                 "from_disk": True,
             })
 
-        self.send_json({"success": True, "folder": safe_folder, "clips": clips})
+        self.send_json({"success": True, "folder": target_dir.name, "clips": clips})
 
     def handle_process(self):
         """Processes video splitting and 9:16 conversion."""
@@ -1397,7 +1807,13 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({"error": "Could not read video metadata"}, status=400)
             return
 
-        segments = plan_clips(source_meta["duration"], split_dur, merge_remainder)
+        shorts_margin = float(data.get("shorts_margin", DEFAULT_SHORTS_MARGIN_SECONDS))
+        segments = plan_clips(
+            source_meta["duration"],
+            split_dur,
+            merge_remainder=merge_remainder,
+            shorts_margin=shorts_margin,
+        )
         total_clips = len(segments)
 
         base_name = Path(file_path).stem
@@ -1615,15 +2031,21 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             return None
         safe_name = os.path.basename(str(clip_name))
         if folder_name:
-            safe_folder = re.sub(r'[^a-zA-Z0-9_-]', '_', str(folder_name))
-            cand = OUTPUTS_DIR / safe_folder / safe_name
-            if cand.exists():
-                return cand
+            folder_dir = self._resolve_output_folder_dir(str(folder_name), create_missing=False)
+            if folder_dir:
+                cand = folder_dir / safe_name
+                if cand.exists() and cand.is_file():
+                    return cand
+                for p in folder_dir.rglob("*"):
+                    if p.is_file() and p.name == safe_name:
+                        return p
         direct = OUTPUTS_DIR / safe_name
-        if direct.exists():
+        if direct.exists() and direct.is_file():
             return direct
-        found = list(OUTPUTS_DIR.glob(f"**/{safe_name}"))
-        return found[0] if found else None
+        for p in OUTPUTS_DIR.rglob("*"):
+            if p.is_file() and p.name == safe_name:
+                return p
+        return None
 
     @staticmethod
     def _resolve_local_mock_base(raw_base):
@@ -1637,12 +2059,17 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
     def handle_youtube_status(self):
         tok = YT_AI_STORE.get_tokens()
         sec = YT_AI_STORE.get_secrets()
+        pool_summary = YT_AI_STORE.get_gemini_pool_summary()
+        has_blocked = any(item.get("status") != "active" for item in pool_summary)
         self.send_json({
             "connected": bool(tok.get("access_token")),
             "channel_id": tok.get("channel_id", ""),
             "channel_title": tok.get("channel_title", ""),
-            "has_gemini_key": bool(sec.get("gemini_api_key")),
-            "has_ai_key": bool(sec.get("ai_api_key") or sec.get("gemini_api_key")),
+            "has_gemini_key": bool(sec.get("gemini_api_key") or sec.get("gemini_api_keys")),
+            "has_ai_key": bool(sec.get("ai_api_key") or sec.get("gemini_api_key") or sec.get("gemini_api_keys")),
+            "gemini_keys_count": len(sec.get("gemini_api_keys") or []),
+            "gemini_keys_summary": pool_summary,
+            "has_blocked_gemini_keys": has_blocked,
             "ai_provider": sec.get("ai_provider", "gemini"),
             "ai_base_url": sec.get("ai_base_url", ""),
             "ai_model": sec.get("ai_model", ""),
@@ -1659,6 +2086,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         data = self.read_json_body()
         YT_AI_STORE.save_secrets(
             gemini_api_key=data.get("gemini_api_key"),
+            gemini_api_keys=data.get("gemini_api_keys"),
+            add_gemini_keys=data.get("add_gemini_keys"),
+            remove_gemini_fingerprint=data.get("remove_gemini_fingerprint"),
+            reset_gemini_keys=bool(data.get("reset_gemini_keys")),
             client_id=data.get("client_id"),
             client_secret=data.get("client_secret"),
             ai_provider=data.get("ai_provider"),
@@ -1667,6 +2098,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             ai_model=data.get("ai_model"),
             ai_account_label=data.get("ai_account_label"),
         )
+        self.handle_youtube_status()
+
+    def handle_ai_reset_keys(self):
+        YT_AI_STORE.reset_gemini_key_states()
         self.handle_youtube_status()
 
     def handle_youtube_auth_start(self):
@@ -1737,6 +2172,13 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         saved_prov = (sec.get("ai_provider") or "gemini").strip().lower()
         ai_provider = (data.get("ai_provider") or saved_prov).strip().lower()
         explicit_key = (data.get("ai_api_key") or data.get("gemini_api_key") or "").strip()
+        gemini_keys = sec.get("gemini_api_keys") or []
+        if data.get("gemini_api_keys"):
+            gemini_keys = merge_gemini_keys(data.get("gemini_api_keys"), explicit_key)
+        elif ai_provider == "gemini" and explicit_key:
+            gemini_keys = merge_gemini_keys(gemini_keys, explicit_key)
+            YT_AI_STORE.save_secrets(add_gemini_keys=explicit_key, ai_provider="gemini")
+
         if explicit_key:
             ai_key = explicit_key
         elif ai_provider == saved_prov:
@@ -1752,7 +2194,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             api_key=ai_key,
             base_url=ai_base,
             model=ai_model,
+            gemini_api_keys=gemini_keys if ai_provider == "gemini" else None,
+            gemini_key_states=sec.get("gemini_key_states") or {},
         )
+        if ai_provider == "gemini" and isinstance(res.get("key_states"), dict):
+            YT_AI_STORE.save_gemini_key_states(res["key_states"])
+            res["gemini_keys_summary"] = YT_AI_STORE.get_gemini_pool_summary()
         self.send_json(res, status=200 if res.get("success") else 400)
 
     def handle_ai_generate_metadata(self):
@@ -1762,6 +2209,12 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         ai_provider = (data.get("ai_provider") or saved_prov).strip().lower()
         gemini_key = (data.get("gemini_api_key") or (sec.get("gemini_api_key") if ai_provider == "gemini" else "") or "").strip()
         explicit_key = (data.get("ai_api_key") or data.get("gemini_api_key") or "").strip()
+        gemini_keys = list(sec.get("gemini_api_keys") or [])
+        if data.get("gemini_api_keys"):
+            gemini_keys = merge_gemini_keys(data.get("gemini_api_keys"), explicit_key)
+        elif ai_provider == "gemini" and explicit_key:
+            gemini_keys = merge_gemini_keys(gemini_keys, explicit_key)
+
         if explicit_key:
             ai_key = explicit_key
         elif ai_provider == saved_prov:
@@ -1773,9 +2226,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         ai_base = (data.get("ai_base_url") or (sec.get("ai_base_url") if ai_provider == saved_prov else "") or "").strip()
         ai_model = (data.get("ai_model") or (sec.get("ai_model") if ai_provider == saved_prov else "") or "").strip()
 
-        if any(k in data for k in ("ai_provider", "ai_api_key", "ai_base_url", "ai_model", "gemini_api_key", "ai_account_label")):
+        if any(k in data for k in ("ai_provider", "ai_api_key", "ai_base_url", "ai_model", "gemini_api_key", "gemini_api_keys", "ai_account_label")):
             YT_AI_STORE.save_secrets(
                 gemini_api_key=gemini_key or None,
+                gemini_api_keys=gemini_keys if ai_provider == "gemini" and gemini_keys else None,
                 ai_provider=ai_provider,
                 ai_api_key=ai_key or None,
                 ai_base_url=ai_base or None,
@@ -1797,14 +2251,55 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 height = height or int(meta.get("height") or 0)
                 dur = dur or float(meta.get("duration") or 0.0)
 
+        folder_raw = (data.get("folder_name") or "").strip()
+        clip_raw = (data.get("clip_name") or "").strip()
+        exclude_movie_names = bool(data.get("exclude_movie_names", True))
+        use_cache = bool(data.get("use_cache", True))
+        force_regenerate = bool(data.get("force_regenerate", False))
+        source_names = [
+            s for s in (
+                folder_raw,
+                data.get("source_name") or "",
+                clip_raw,
+            )
+            if str(s).strip()
+        ]
+        blocked_terms = list(data.get("blocked_terms") or [])
+
+        if use_cache and not force_regenerate and clip_raw:
+            cached = YT_SEO_CACHE.get_clip_seo(folder_raw, clip_raw)
+            if cached and cached.get("has_ai_seo") and str(cached.get("title") or "").strip():
+                is_short = resolve_is_short(data.get("video_type") or "auto", dur, width, height)
+                norm_cached = normalize_youtube_metadata(
+                    cached,
+                    series_title=data.get("series_title") or "",
+                    part_index=int(data.get("part_index", 1)),
+                    total_parts=int(data.get("total_parts", 1)),
+                    playlist_url=data.get("playlist_url") or "",
+                    is_short=is_short,
+                    exclude_movie_names=exclude_movie_names,
+                    source_names=source_names,
+                    blocked_terms=blocked_terms + list(cached.get("detectedMediaNames") or []),
+                    niche=data.get("niche") or "Entertainment",
+                )
+                norm_cached["source"] = cached.get("source") or "cached"
+                norm_cached["cached"] = True
+                norm_cached["note"] = "Loaded saved SEO from database cache (skipped duplicate AI call)."
+                norm_cached["gemini_keys_summary"] = YT_AI_STORE.get_gemini_pool_summary()
+                self.send_json({"success": True, **norm_cached})
+                return
+
         mock_gemini = self._resolve_local_mock_base(data.get("_test_mock_gemini_base"))
         result = generate_ai_metadata_for_clip(
             gemini_api_key=gemini_key,
+            gemini_api_keys=gemini_keys if ai_provider == "gemini" else None,
+            gemini_key_states=YT_AI_STORE.get_secrets().get("gemini_key_states") or {},
+            on_key_states_updated=YT_AI_STORE.save_gemini_key_states,
             ai_provider=ai_provider,
             ai_api_key=ai_key,
             ai_base_url=mock_gemini or ai_base,
             ai_model=ai_model,
-            series_title=data.get("series_title") or data.get("folder_name") or "ShortsSeries",
+            series_title="" if exclude_movie_names and not str(data.get("series_title") or "").strip() else (data.get("series_title") or data.get("folder_name") or "ShortsSeries"),
             part_index=int(data.get("part_index", 1)),
             total_parts=int(data.get("total_parts", 1)),
             niche=data.get("niche") or "Entertainment",
@@ -1819,8 +2314,46 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             previous_title=data.get("previous_title") or "",
             ffmpeg_bin=FFMPEG,
             gemini_base_url=mock_gemini or "https://generativelanguage.googleapis.com/v1beta",
+            exclude_movie_names=exclude_movie_names,
+            source_names=source_names,
+            blocked_terms=blocked_terms,
         )
+        if clip_raw and not data.get("_test_skip_cache"):
+            has_ai = result.get("source") not in ("offline_fallback", "template", "")
+            YT_SEO_CACHE.upsert_clip_seo(folder_raw, clip_raw, result, has_ai_seo=has_ai)
+        result["gemini_keys_summary"] = YT_AI_STORE.get_gemini_pool_summary()
         self.send_json({"success": True, **result})
+
+    def handle_ai_seo_cache_save(self):
+        data = self.read_json_body()
+        folder_name = (data.get("folder_name") or "").strip()
+        items = data.get("items")
+        if isinstance(items, list):
+            saved_count = 0
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                cname = (it.get("clip_name") or it.get("clipName") or "").strip()
+                if cname:
+                    src = str(it.get("aiSource") or it.get("source") or "manual")
+                    has_ai = bool(it.get("has_ai_seo")) or it.get("status") in ("ai_ready", "published") or src not in ("template", "offline_fallback", "")
+                    YT_SEO_CACHE.upsert_clip_seo(folder_name, cname, it, has_ai_seo=has_ai)
+                    saved_count += 1
+            self.send_json({"success": True, "saved": saved_count})
+            return
+        clip_name = (data.get("clip_name") or data.get("clipName") or "").strip()
+        if not clip_name:
+            self.send_json({"error": "clip_name or items required"}, status=400)
+            return
+        YT_SEO_CACHE.upsert_clip_seo(folder_name, clip_name, data, has_ai_seo=True)
+        self.send_json({"success": True, "saved": 1})
+
+    def handle_ai_seo_cache_get(self):
+        data = self.read_json_body()
+        folder_name = (data.get("folder_name") or "").strip()
+        clip_names = data.get("clip_names") or []
+        seo_map = YT_SEO_CACHE.get_folder_seo_map(folder_name, clip_names)
+        self.send_json({"success": True, "seo_map": seo_map})
 
     def handle_youtube_extract_thumbnail(self):
         data = self.read_json_body()
@@ -1846,31 +2379,37 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({"error": f"Thumbnail extraction failed: {exc}"}, status=500)
 
     def handle_youtube_upload_thumbnail(self):
-        content_type = self.headers.get("Content-Type", "")
-        if not content_type.startswith("multipart/form-data"):
-            self.send_json({"error": "Expected multipart/form-data"}, status=400)
-            return
-        form = cgi.FieldStorage(
-            fp=self.rfile,
-            headers=self.headers,
-            environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": content_type},
-        )
-        if "file" not in form or not form["file"].filename:
-            self.send_json({"error": "No thumbnail file selected"}, status=400)
-            return
-        file_item = form["file"]
-        ext = os.path.splitext(file_item.filename)[1].lower()
-        if ext not in (".jpg", ".jpeg", ".png"):
-            ext = ".jpg"
-        thumb_name = f"custom_thumb_{uuid.uuid4().hex[:10]}{ext}"
-        out_path = THUMBS_DIR / thumb_name
-        with open(out_path, "wb") as f:
-            shutil.copyfileobj(file_item.file, f, length=262144)
+        with tempfile.TemporaryDirectory(dir=str(THUMBS_DIR)) as tmp_dir:
+            parsed = self._read_multipart_upload(Path(tmp_dir))
+            if not parsed:
+                return
+            _, raw_filename, tmp_path = parsed
+            ext = os.path.splitext(raw_filename)[1].lower()
+            if ext not in (".jpg", ".jpeg", ".png"):
+                ext = ".jpg"
+            thumb_name = f"custom_thumb_{uuid.uuid4().hex[:10]}{ext}"
+            out_path = THUMBS_DIR / thumb_name
+            shutil.move(str(tmp_path), str(out_path))
         self.send_json({
             "success": True,
             "thumbnail_name": thumb_name,
             "thumbnail_url": f"/api/youtube/thumb?name={urllib.parse.quote(thumb_name)}",
         })
+
+    def handle_youtube_pause(self):
+        data = self.read_json_body()
+        job_id = (data.get("job_id") or "").strip()
+        if not job_id:
+            self.send_json({"success": True, "paused": False})
+            return
+        with JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["pause_requested"] = True
+                job["updated_at"] = time.time()
+                self.send_json({"success": True, "paused": True})
+                return
+        self.send_json({"success": True, "paused": False})
 
     def handle_youtube_schedule_slots(self):
         data = self.read_json_body()
@@ -1893,7 +2432,27 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def handle_youtube_create_playlist(self):
         data = self.read_json_body()
-        title = (data.get("title") or "").strip()
+        exclude_movie_names = bool(data.get("exclude_movie_names", True))
+        raw_title = (data.get("title") or "").strip()
+        source_names = [
+            s for s in (
+                data.get("folder_name") or "",
+                data.get("source_name") or "",
+            )
+            if str(s).strip()
+        ]
+        if exclude_movie_names:
+            title = derive_safe_playlist_title(
+                series_title=data.get("series_title") or "",
+                niche=data.get("niche") or "Entertainment",
+                exclude_movie_names=True,
+                source_names=source_names,
+                blocked_terms=data.get("blocked_terms") or [],
+            )
+            desc = "Watch all parts in sequence! Subscribe for more uploads."
+        else:
+            title = raw_title
+            desc = data.get("description", "")
         if not title:
             self.send_json({"error": "Playlist title is required."}, status=400)
             return
@@ -1907,7 +2466,7 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
             pl = create_youtube_playlist(
                 access_token=access_token,
                 title=title,
-                description=data.get("description", ""),
+                description=desc,
                 privacy_status=data.get("privacy_status", "public"),
                 api_base=mock_api or YOUTUBE_API_BASE,
             )
@@ -1923,6 +2482,41 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         if not clip_path or not clip_path.exists():
             self.send_json({"error": f"Clip file not found on disk: {clip_name}"}, status=400)
             return
+
+        clip_key = str(clip_path.resolve())
+        if not data.get("force_reupload") and not data.get("_test_skip_cache"):
+            cached = YT_SEO_CACHE.get_clip_seo(folder_name, clip_name)
+            existing_vid = str((cached or {}).get("videoId") or "").strip()
+            if cached and cached.get("status") == "published" and existing_vid:
+                _cleanup_expired_jobs()
+                dup_job_id = uuid.uuid4().hex
+                now = time.time()
+                with JOBS_LOCK:
+                    JOBS[dup_job_id] = {
+                        "job_id": dup_job_id,
+                        "clip_key": clip_key,
+                        "status": "done",
+                        "pause_requested": False,
+                        "progress": 100,
+                        "fps": None,
+                        "speed": None,
+                        "started_at": now,
+                        "updated_at": now,
+                        "result": {
+                            "video_id": existing_vid,
+                            "studio_url": cached.get("studioUrl") or f"https://studio.youtube.com/video/{existing_vid}/edit",
+                            "publish_at": cached.get("publishAt") or "",
+                            "already_published": True,
+                        },
+                        "error": None,
+                        "status_code": 200,
+                    }
+                self.send_json({
+                    "success": True,
+                    "job_id": dup_job_id,
+                    "already_published": True,
+                })
+                return
 
         mock_api = self._resolve_local_mock_base(data.get("_test_mock_api_base"))
         mock_upload = self._resolve_local_mock_base(data.get("_test_mock_upload_base"))
@@ -1940,9 +2534,22 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
         job_id = uuid.uuid4().hex
         now = time.time()
         with JOBS_LOCK:
+            for existing_id, existing_job in JOBS.items():
+                if (
+                    existing_job.get("clip_key") == clip_key
+                    and existing_job.get("status") == "running"
+                ):
+                    self.send_json({
+                        "success": True,
+                        "job_id": existing_id,
+                        "deduped": True,
+                    })
+                    return
             JOBS[job_id] = {
                 "job_id": job_id,
+                "clip_key": clip_key,
                 "status": "running",
+                "pause_requested": False,
                 "progress": 0,
                 "fps": None,
                 "speed": None,
@@ -1952,6 +2559,11 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 "error": None,
                 "status_code": 200,
             }
+
+        def _is_pause_requested():
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                return bool(job and job.get("pause_requested"))
 
         def _progress_cb(pct):
             with JOBS_LOCK:
@@ -1969,6 +2581,15 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                     int(clip_meta.get("width") or 0),
                     int(clip_meta.get("height") or 0),
                 )
+                exclude_movie_names = bool(data.get("exclude_movie_names", True))
+                source_names = [
+                    s for s in (
+                        folder_name,
+                        data.get("source_name") or "",
+                        clip_name,
+                    )
+                    if str(s).strip()
+                ]
                 norm = normalize_youtube_metadata(
                     data,
                     series_title=data.get("series_title") or folder_name or "Shorts",
@@ -1976,6 +2597,10 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                     total_parts=int(data.get("total_parts", 1)),
                     playlist_url=data.get("playlist_url", ""),
                     is_short=is_short,
+                    exclude_movie_names=exclude_movie_names,
+                    source_names=source_names,
+                    blocked_terms=data.get("blocked_terms") or [],
+                    niche=data.get("niche") or "Entertainment",
                 )
                 snippet = {
                     "title": norm["title"],
@@ -1990,28 +2615,63 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                 if aud_lang:
                     snippet["defaultAudioLanguage"] = aud_lang
 
-                up_res = upload_video_resumable(
-                    access_token=access_token,
-                    file_path=clip_path,
-                    snippet=snippet,
-                    publish_mode=data.get("publish_mode", "scheduled"),
-                    publish_at_iso=data.get("publish_at", ""),
-                    made_for_kids=bool(data.get("made_for_kids", False)),
-                    contains_synthetic_media=bool(data.get("contains_synthetic_media", False)),
-                    license_type=data.get("license", "youtube"),
-                    embeddable=bool(data.get("embeddable", True)),
-                    public_stats_viewable=bool(data.get("public_stats_viewable", True)),
-                    notify_subscribers=bool(data.get("notify_subscribers", True)),
-                    has_paid_promotion=bool(data.get("has_paid_promotion", False)),
-                    recording_date=data.get("recording_date", ""),
-                    is_short=is_short,
-                    progress_cb=_progress_cb,
-                    upload_url_base=(
-                        f"{mock_upload}/upload/youtube/v3/videos"
-                        if mock_upload
-                        else YOUTUBE_UPLOAD_URL
-                    ),
-                )
+                upload_clip_path = clip_path
+                cleanup_temp_clip = False
+                if is_short:
+                    upload_clip_path, cleanup_temp_clip = prepare_shorts_safe_upload_clip(
+                        clip_path,
+                        nominal_duration=float(
+                            data.get("duration") or clip_meta.get("duration") or 0.0
+                        ),
+                    )
+                try:
+                    up_res = upload_video_resumable(
+                        access_token=access_token,
+                        file_path=upload_clip_path,
+                        snippet=snippet,
+                        publish_mode=data.get("publish_mode", "scheduled"),
+                        publish_at_iso=data.get("publish_at", ""),
+                        made_for_kids=bool(data.get("made_for_kids", False)),
+                        contains_synthetic_media=bool(data.get("contains_synthetic_media", False)),
+                        license_type=data.get("license", "youtube"),
+                        embeddable=bool(data.get("embeddable", True)),
+                        public_stats_viewable=bool(data.get("public_stats_viewable", True)),
+                        notify_subscribers=bool(data.get("notify_subscribers", True)),
+                        has_paid_promotion=bool(data.get("has_paid_promotion", False)),
+                        recording_date=data.get("recording_date", ""),
+                        is_short=is_short,
+                        progress_cb=_progress_cb,
+                        cancel_check=_is_pause_requested,
+                        upload_url_base=(
+                            f"{mock_upload}/upload/youtube/v3/videos"
+                            if mock_upload
+                            else YOUTUBE_UPLOAD_URL
+                        ),
+                    )
+                finally:
+                    if cleanup_temp_clip and upload_clip_path != clip_path:
+                        try:
+                            if upload_clip_path.exists():
+                                upload_clip_path.unlink()
+                        except OSError:
+                            pass
+                # Persist uploaded video_id immediately so post-upload thumb/playlist
+                # steps can never trigger duplicate video re-uploads if they warn.
+                if not data.get("_test_skip_cache") and up_res.get("video_id"):
+                    YT_SEO_CACHE.upsert_clip_seo(
+                        folder_name,
+                        clip_name,
+                        {
+                            **norm,
+                            "status": "published",
+                            "aiSource": data.get("ai_source") or "ai_ready",
+                            "videoId": up_res.get("video_id", ""),
+                            "studioUrl": up_res.get("studio_url", ""),
+                            "publishAt": up_res.get("publish_at", ""),
+                        },
+                        has_ai_seo=True,
+                    )
+
                 thumb_name = os.path.basename((data.get("thumbnail_name") or "").strip())
                 if thumb_name:
                     tp = THUMBS_DIR / thumb_name
@@ -2021,22 +2681,28 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                             if mock_upload
                             else YOUTUBE_THUMBNAIL_URL
                         )
-                        up_res["thumbnail_uploaded"] = upload_custom_thumbnail(
-                            access_token=access_token,
-                            video_id=up_res["video_id"],
-                            thumb_path=tp,
-                            thumb_url_base=thumb_base,
-                        )
+                        try:
+                            up_res["thumbnail_uploaded"] = upload_custom_thumbnail(
+                                access_token=access_token,
+                                video_id=up_res["video_id"],
+                                thumb_path=tp,
+                                thumb_url_base=thumb_base,
+                            )
+                        except Exception as thumb_exc:
+                            up_res["thumbnail_warning"] = str(thumb_exc)
 
                 playlist_id = (data.get("playlist_id") or "").strip()
                 if playlist_id:
-                    add_video_to_playlist(
-                        access_token=access_token,
-                        playlist_id=playlist_id,
-                        video_id=up_res["video_id"],
-                        api_base=mock_api or YOUTUBE_API_BASE,
-                    )
-                    up_res["playlist_id"] = playlist_id
+                    try:
+                        add_video_to_playlist(
+                            access_token=access_token,
+                            playlist_id=playlist_id,
+                            video_id=up_res["video_id"],
+                            api_base=mock_api or YOUTUBE_API_BASE,
+                        )
+                        up_res["playlist_id"] = playlist_id
+                    except Exception as pl_exc:
+                        up_res["playlist_warning"] = str(pl_exc)
 
                 with JOBS_LOCK:
                     job = JOBS.get(job_id)
@@ -2045,6 +2711,13 @@ class ShortsTesterRequestHandler(http.server.SimpleHTTPRequestHandler):
                         job["progress"] = 100
                         job["updated_at"] = time.time()
                         job["result"] = {"success": True, **up_res, "snippet": snippet}
+            except UploadPausedError:
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is not None:
+                        job["status"] = "paused"
+                        job["error"] = None
+                        job["updated_at"] = time.time()
             except Exception as exc:
                 with JOBS_LOCK:
                     job = JOBS.get(job_id)

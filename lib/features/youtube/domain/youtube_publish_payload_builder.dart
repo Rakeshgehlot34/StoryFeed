@@ -31,6 +31,10 @@ class YouTubePublishPayloadBuilder {
       defaultAudioLanguage: item.effectiveAudioLanguage(cadence),
       pinnedComment: item.pinnedComment,
       containsSyntheticMedia: item.effectiveSyntheticMedia(cadence),
+      excludeMovieNames: cadence.excludeMovieNames,
+      sourceNames: [item.clipName],
+      blockedTerms: item.blockedTerms,
+      niche: cadence.niche,
     );
 
     final effMode = item.effectivePublishMode(cadence);

@@ -98,7 +98,7 @@ void main() {
   );
 
   testWidgets(
-    'ResultsScreen renders Convert to 9:16 Shorts banner and action buttons',
+    'ResultsScreen renders direct single-step output layout without Stage-2 upsell',
     (WidgetTester tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -116,18 +116,17 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      // Verify the banner card is present
-      expect(find.text('Convert to 9:16 Shorts'), findsWidgets);
-      expect(
-        find.textContaining('Format into 9:16 vertical canvas'),
-        findsOneWidget,
-      );
+      // Verify single-step output screen shows clips and primary actions
+      expect(find.text('nature_part_001.mp4'), findsOneWidget);
+      expect(find.text('nature_part_002.mp4'), findsOneWidget);
+      expect(find.text('Open Folder'), findsOneWidget);
+      expect(find.text('Share All'), findsOneWidget);
+      expect(find.text('YouTube & AI'), findsOneWidget);
+      expect(find.text('Done • Create Another'), findsOneWidget);
 
-      // Verify bottom action button is present
-      expect(find.text('Convert All 2 Clips to 9:16 Shorts'), findsOneWidget);
-
-      // Verify per-clip convert button exists on each tile
-      expect(find.byIcon(Icons.auto_awesome_rounded), findsWidgets);
+      // Verify removed Stage-2 conversion upsell cards/buttons are absent
+      expect(find.text('Convert to 9:16 Shorts'), findsNothing);
+      expect(find.text('Convert All 2 Clips to 9:16 Shorts'), findsNothing);
     },
   );
 }

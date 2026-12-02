@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/models/youtube_publish_models.dart';
+import 'youtube_ai_card_widgets.dart';
+import 'youtube_multi_key_section.dart';
 
 /// Card for configuring a standalone AI metadata provider/account
-/// (different Gemini account, OpenAI, Groq, OpenRouter, Ollama, or Offline).
+/// (multiple Gemini keys with auto-failover, OpenAI, Groq, OpenRouter, Ollama, or Offline).
 class YouTubeAiConfigCard extends StatefulWidget {
   final YouTubeAiSettings initialSettings;
   final bool isTestingAi;
   final ({bool ok, String message})? aiTestResult;
   final ValueChanged<YouTubeAiSettings> onSaveAi;
   final ValueChanged<YouTubeAiSettings> onTestAi;
+  final VoidCallback? onResetKeyStates;
 
   const YouTubeAiConfigCard({
     super.key,
@@ -18,6 +21,7 @@ class YouTubeAiConfigCard extends StatefulWidget {
     required this.aiTestResult,
     required this.onSaveAi,
     required this.onTestAi,
+    this.onResetKeyStates,
   });
 
   @override
@@ -30,14 +34,20 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
   late final TextEditingController _apiKeyCtrl;
   late final TextEditingController _modelCtrl;
   late final TextEditingController _baseUrlCtrl;
+  late List<String> _geminiKeys;
 
   @override
   void initState() {
     super.initState();
     final s = widget.initialSettings;
     _provider = s.provider;
+    _geminiKeys = s.provider == YouTubeAiProvider.gemini
+        ? s.configuredKeys
+        : List<String>.from(s.apiKeys);
     _accountCtrl = TextEditingController(text: s.accountLabel);
-    _apiKeyCtrl = TextEditingController(text: s.apiKey);
+    _apiKeyCtrl = TextEditingController(
+      text: s.provider == YouTubeAiProvider.gemini ? '' : s.apiKey,
+    );
     _modelCtrl = TextEditingController(text: s.effectiveModel);
     _baseUrlCtrl = TextEditingController(text: s.effectiveBaseUrl);
   }
@@ -49,20 +59,22 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
     final newS = widget.initialSettings;
     if (oldS.provider != newS.provider ||
         oldS.apiKey != newS.apiKey ||
+        oldS.apiKeys.length != newS.apiKeys.length ||
         oldS.accountLabel != newS.accountLabel) {
       _provider = newS.provider;
+      if (newS.provider == YouTubeAiProvider.gemini) {
+        _geminiKeys = newS.configuredKeys;
+      }
       if (_accountCtrl.text.isEmpty && newS.accountLabel.isNotEmpty) {
         _accountCtrl.text = newS.accountLabel;
       }
-      if (_apiKeyCtrl.text.isEmpty && newS.apiKey.isNotEmpty) {
+      if (_provider != YouTubeAiProvider.gemini &&
+          _apiKeyCtrl.text.isEmpty &&
+          newS.apiKey.isNotEmpty) {
         _apiKeyCtrl.text = newS.apiKey;
       }
-      if (_modelCtrl.text.isEmpty) {
-        _modelCtrl.text = newS.effectiveModel;
-      }
-      if (_baseUrlCtrl.text.isEmpty) {
-        _baseUrlCtrl.text = newS.effectiveBaseUrl;
-      }
+      if (_modelCtrl.text.isEmpty) _modelCtrl.text = newS.effectiveModel;
+      if (_baseUrlCtrl.text.isEmpty) _baseUrlCtrl.text = newS.effectiveBaseUrl;
     }
   }
 
@@ -75,13 +87,41 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
     super.dispose();
   }
 
-  YouTubeAiSettings _currentDraft() => YouTubeAiSettings(
-        provider: _provider,
-        apiKey: _apiKeyCtrl.text.trim(),
-        baseUrl: _baseUrlCtrl.text.trim(),
-        model: _modelCtrl.text.trim(),
-        accountLabel: _accountCtrl.text.trim(),
-      );
+  void _addGeminiKeysFromInput() {
+    final entered = GeminiKeyPoolHelper.parseKeys(_apiKeyCtrl.text);
+    if (entered.isEmpty) return;
+    setState(() {
+      _geminiKeys =
+          GeminiKeyPoolHelper.mergeKeys(_geminiKeys, _apiKeyCtrl.text);
+      _apiKeyCtrl.clear();
+    });
+    widget.onSaveAi(_currentDraft());
+  }
+
+  void _removeGeminiKey(String rawKey) {
+    setState(() {
+      _geminiKeys = _geminiKeys.where((k) => k != rawKey).toList();
+    });
+    widget.onSaveAi(_currentDraft());
+  }
+
+  YouTubeAiSettings _currentDraft() {
+    final isGemini = _provider == YouTubeAiProvider.gemini;
+    final merged = isGemini
+        ? GeminiKeyPoolHelper.mergeKeys(_geminiKeys, _apiKeyCtrl.text)
+        : const <String>[];
+    return YouTubeAiSettings(
+      provider: _provider,
+      apiKey: isGemini
+          ? (merged.isNotEmpty ? merged.first : '')
+          : _apiKeyCtrl.text.trim(),
+      apiKeys: merged,
+      geminiKeyStates: widget.initialSettings.geminiKeyStates,
+      baseUrl: _baseUrlCtrl.text.trim(),
+      model: _modelCtrl.text.trim(),
+      accountLabel: _accountCtrl.text.trim(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +141,7 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(theme, cs),
+            YouTubeAiCardHeader(provider: _provider),
             const SizedBox(height: 6),
             Text(
               'Uses an independent AI key/account (separate from YouTube OAuth).',
@@ -118,14 +158,13 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
-              items: YouTubeAiProvider.values
-                  .map(
-                    (p) => DropdownMenuItem(
-                      value: p,
-                      child: Text(p.label, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
+              items: [
+                for (final p in YouTubeAiProvider.values)
+                  DropdownMenuItem(
+                    value: p,
+                    child: Text(p.label, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
               onChanged: (next) {
                 if (next == null) return;
                 setState(() {
@@ -147,9 +186,13 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
             ),
             if (!isOffline) ..._buildCredentialFields(),
             const SizedBox(height: 10),
-            _buildActions(),
+            YouTubeAiCardActions(
+              isTestingAi: widget.isTestingAi,
+              onSave: () => widget.onSaveAi(_currentDraft()),
+              onTest: () => widget.onTestAi(_currentDraft()),
+            ),
             if (widget.aiTestResult != null)
-              _buildTestStatus(context, widget.aiTestResult!),
+              YouTubeAiTestStatusBanner(result: widget.aiTestResult!),
           ],
         ),
       ),
@@ -158,19 +201,30 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
 
   List<Widget> _buildCredentialFields() {
     return [
-      const SizedBox(height: 8),
-      TextField(
-        controller: _apiKeyCtrl,
-        obscureText: true,
-        decoration: InputDecoration(
-          labelText: '${_provider.shortLabel} API Key',
-          helperText: _provider.requiresKey
-              ? 'Leave blank to use Offline SEO fallback'
-              : 'Optional for local Ollama/custom endpoint',
-          isDense: true,
-          border: const OutlineInputBorder(),
+      if (_provider == YouTubeAiProvider.gemini)
+        YouTubeMultiKeySection(
+          keyInputCtrl: _apiKeyCtrl,
+          keys: _geminiKeys,
+          keyStates: widget.initialSettings.geminiKeyStates,
+          onAddKeysFromInput: _addGeminiKeysFromInput,
+          onRemoveKey: _removeGeminiKey,
+          onResetKeyStates: widget.onResetKeyStates ?? () {},
+        )
+      else ...[
+        const SizedBox(height: 8),
+        TextField(
+          controller: _apiKeyCtrl,
+          obscureText: true,
+          decoration: InputDecoration(
+            labelText: '${_provider.shortLabel} API Key',
+            helperText: _provider.requiresKey
+                ? 'Leave blank to use Offline SEO fallback'
+                : 'Optional for local Ollama/custom endpoint',
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
-      ),
+      ],
       const SizedBox(height: 8),
       TextField(
         controller: _modelCtrl,
@@ -193,83 +247,4 @@ class _YouTubeAiConfigCardState extends State<YouTubeAiConfigCard> {
       ],
     ];
   }
-
-  Widget _buildHeader(ThemeData theme, ColorScheme cs) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      alignment: WrapAlignment.spaceBetween,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.smart_toy_outlined, color: cs.tertiary, size: 20),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                'AI Metadata Engine',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-        Chip(
-          visualDensity: VisualDensity.compact,
-          label: Text(
-            _provider.shortLabel,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildActions() {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        OutlinedButton.icon(
-          icon: const Icon(Icons.save_outlined, size: 16),
-          label: const Text('Save AI'),
-          onPressed: () => widget.onSaveAi(_currentDraft()),
-        ),
-        FilledButton.tonalIcon(
-          icon: widget.isTestingAi
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.bolt_rounded, size: 16),
-          label: Text(widget.isTestingAi ? 'Testing...' : 'Test AI'),
-          onPressed: widget.isTestingAi
-              ? null
-              : () => widget.onTestAi(_currentDraft()),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTestStatus(
-    BuildContext context,
-    ({bool ok, String message}) res,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Text(
-        '${res.ok ? '✓' : '✕'} ${res.message}',
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: res.ok ? Colors.green : cs.error,
-        ),
-      ),
-    );
-  }
 }
-

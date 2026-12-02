@@ -71,6 +71,7 @@ Permissions requested dynamically based on device `Build.VERSION.SDK_INT`:
 
     <application
         android:label="ShortsSplitter"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true">
 
         <!-- Foreground Service declaration with combined types for API 34 & 35 -->
@@ -97,9 +98,9 @@ When a user picks an output folder through the system document picker:
    ```
 2. **Persistence:** The tree URI string (`content://com.android.externalstorage.documents/tree/...`) is saved in `SharedPreferences`.
 3. **App Launch Validation:** On every app boot, `OutputRepository.getSavedOutputDirectoryPath()` verifies:
-   - Persisted URI is still granted in `contentResolver.persistedUriPermissions`.
-   - The directory still exists via `DocumentFile.fromTreeUri(context, uri).exists()`.
-   - If the folder was deleted or permission revoked, the app falls back to Tier 4 without crashing.
+   - Persisted URI (or enclosing parent tree root for subfolder `/tree/.../document/...` URIs) is still granted in `contentResolver.persistedUriPermissions`.
+   - The directory still exists and is writable via `DocumentFile.fromTreeUri(context, uri)` (never `fromSingleUri`, which breaks subfolder directory/file creation).
+   - If the folder was deleted or permission revoked, the app falls back to Tier 3 MediaStore or Tier 4 App-External without crashing.
 4. **Reboot Survival:** Persisted URI grants survive device reboots automatically.
 
 ---
@@ -127,8 +128,9 @@ FFmpeg Kit cannot write directly to Android `content://` tree URIs because C-lev
 ```
 
 ### Invariants
-- **Zero RAM Bloat:** Files are never buffered into `Uint8List`. Streaming operates strictly in 64KB chunks.
-- **Hermetic Cleanup:** The temporary file is deleted in a `finally` block on transcode success, failure, or user cancellation.
+- **Zero RAM Bloat:** Files are never buffered into `Uint8List`. Streaming operates strictly in 64KB–512KB chunks.
+- **Hermetic & Stale Cache Cleanup:** Temporary clip files are deleted in a `finally` block on transcode success, failure, or cancellation. Before new picks or exports, `StorageUtils.purgeStaleTempMediaCache` reclaims leftover `file_picker/`, UUID `image_picker` folders, and old `probe_stream_*`/`temp_*` files while preserving active inputs, and pre-flight checks verify dynamic free disk space against `tempCacheDir`.
+- **SAF & MediaStore Folder Discovery (`StorageBridge`):** To schedule previously split folders or desktop/Web-split clips copied onto the phone, `StorageBridge` exposes `listSafVideos(treeUri)`, `listMediaStoreVideoFolders()`, and `listMediaStoreVideosInFolder(relativePath)`, sorting `_part_NNN` sequences chronologically and copying `content://` clips via app-private staging streams when uploading to YouTube.
 
 ---
 

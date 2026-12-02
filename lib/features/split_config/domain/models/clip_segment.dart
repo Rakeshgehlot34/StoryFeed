@@ -1,3 +1,4 @@
+import '../../../../app/constants.dart';
 import '../../../../core/utils/formatters.dart';
 
 /// Represents a single contiguous slice of the source video.
@@ -36,10 +37,20 @@ class ClipSegment {
     required String baseName,
     double startOffsetSeconds = 0.0,
     double trailingThresholdSeconds = 3.0,
+    double shortsMarginSeconds =
+        AppConstants.defaultShortsDurationMarginSeconds,
   }) {
     if (totalDurationSeconds <= 0) return const [];
 
-    final target = targetClipDurationSeconds.toDouble();
+    final safeMargin = shortsMarginSeconds.clamp(0.0, 5.0);
+    final effectiveCap =
+        (AppConstants.maxClipDurationSeconds - safeMargin).clamp(
+      AppConstants.minClipDurationSeconds.toDouble(),
+      AppConstants.maxClipDurationSeconds.toDouble(),
+    );
+    final target = targetClipDurationSeconds
+        .toDouble()
+        .clamp(AppConstants.minClipDurationSeconds.toDouble(), effectiveCap);
 
     // If source video is shorter than or equal to target, single clip
     if (totalDurationSeconds <= target) {

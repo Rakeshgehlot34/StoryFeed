@@ -6,7 +6,10 @@ import 'package:path/path.dart' as p;
 
 import '../../../../core/errors/app_exception.dart';
 import '../../../../core/logger/app_logger.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/permission_utils.dart';
+import '../../../../core/utils/storage_bridge.dart';
+import '../../../../core/utils/storage_utils.dart';
 import '../../processing/domain/video_processor.dart';
 import '../domain/models/picked_video.dart';
 
@@ -37,7 +40,10 @@ class VideoPickerRepository {
 
       if (pickedFile == null) return null;
 
-      return await _createPickedVideo(pickedFile.path);
+      return await _createPickedVideo(
+        pickedFile.path,
+        preferredFileName: pickedFile.name,
+      );
     } catch (e, st) {
       if (e is AppException) rethrow;
       AppLogger.error(
@@ -61,14 +67,18 @@ class VideoPickerRepository {
 
       if (result == null || result.files.isEmpty) return null;
 
-      final path = result.files.single.path;
+      final picked = result.files.single;
+      final path = picked.path;
       if (path == null) {
         throw const UnsupportedVideoFormatException(
           'Could not resolve selected file path.',
         );
       }
 
-      return await _createPickedVideo(path);
+      return await _createPickedVideo(
+        path,
+        preferredFileName: picked.name,
+      );
     } catch (e, st) {
       if (e is AppException) rethrow;
       AppLogger.error(
@@ -82,7 +92,10 @@ class VideoPickerRepository {
     }
   }
 
-  Future<PickedVideo> _createPickedVideo(String filePath) async {
+  Future<PickedVideo> _createPickedVideo(
+    String filePath, {
+    String? preferredFileName,
+  }) async {
     if (!filePath.startsWith('content://')) {
       final file = File(filePath);
       if (!await file.exists()) {
@@ -93,13 +106,27 @@ class VideoPickerRepository {
       }
     }
 
+    // Reclaim any prior multi-GB FilePicker/ImagePicker copies before probing.
+    await StorageUtils.purgeStaleTempMediaCache(preservePaths: {filePath});
+
     final metadata = await videoProcessor.getMetadata(filePath);
-    final fileName = filePath.startsWith('content://')
+    final resolvedDisplayName = await StorageBridge.resolveMediaDisplayName(
+      pathOrUri: filePath,
+      preferredName: preferredFileName,
+    );
+
+    final fallbackName = filePath.startsWith('content://')
         ? 'video_${DateTime.now().millisecondsSinceEpoch}.mp4'
         : p.basename(filePath);
-    final baseName = filePath.startsWith('content://')
-        ? 'video_${DateTime.now().millisecondsSinceEpoch}'
-        : p.basenameWithoutExtension(filePath);
+    final rawFileName =
+        (resolvedDisplayName != null && resolvedDisplayName.trim().isNotEmpty)
+            ? resolvedDisplayName.trim()
+            : fallbackName;
+
+    final fileName = Formatters.stripVideoExtension(rawFileName) == rawFileName
+        ? '$rawFileName.mp4'
+        : rawFileName;
+    final baseName = Formatters.sanitizeFileName(rawFileName);
 
     return PickedVideo(
       path: filePath,

@@ -40,7 +40,9 @@ class ExportRecoveryDialog extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(errorMessage, style: const TextStyle(fontSize: 13.5)),
+          SelectionArea(
+            child: Text(errorMessage, style: const TextStyle(fontSize: 13.5)),
+          ),
           if (hasPart && savedCount > 0) ...[
             const SizedBox(height: 10),
             Container(

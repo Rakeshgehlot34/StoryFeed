@@ -25,7 +25,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -52,11 +52,34 @@ class AppDatabase extends _$AppDatabase {
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_job_events_job_created ON job_events(job_id, created_at);',
           );
+          await _ensureYouTubeSeoCacheTable();
+        },
+        onUpgrade: (m, from, to) async {
+          await _ensureYouTubeSeoCacheTable();
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON;');
+          await _ensureYouTubeSeoCacheTable();
         },
       );
+
+  Future<void> _ensureYouTubeSeoCacheTable() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS youtube_seo_cache ('
+      'cache_key TEXT PRIMARY KEY, '
+      'clip_name TEXT NOT NULL, '
+      'source_key TEXT NOT NULL, '
+      'channel_id TEXT NOT NULL, '
+      'payload_json TEXT NOT NULL, '
+      'has_ai_seo INTEGER NOT NULL DEFAULT 0, '
+      'updated_at INTEGER NOT NULL'
+      ');',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_yt_seo_clip_name '
+      'ON youtube_seo_cache(clip_name, updated_at DESC);',
+    );
+  }
 
   static QueryExecutor _openConnection() {
     return driftDatabase(name: 'shorts_splitter_v1');

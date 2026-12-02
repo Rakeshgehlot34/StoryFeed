@@ -237,9 +237,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ? rawClips.whereType<ExportedClip>().toList()
                 : const <ExportedClip>[];
             final baseName = map['baseName'] as String?;
+            final directUpload = map['directUpload'] as bool? ?? false;
             return YouTubePublishScreen(
               initialClips: clips,
               seriesBaseName: baseName,
+              directUpload: directUpload,
             );
           }
           return const YouTubePublishScreen();

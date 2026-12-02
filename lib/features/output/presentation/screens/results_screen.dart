@@ -1,10 +1,10 @@
-import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../app/constants.dart';
@@ -20,13 +20,11 @@ import '../../../../shared/widgets/secondary_button.dart';
 import '../../../plan_review/domain/models/clip_processing_state.dart';
 import '../../../plan_review/presentation/controllers/part_items_controller.dart';
 import '../../../plan_review/presentation/controllers/plan_controller.dart';
-import '../../../processing/domain/export_job_controller.dart';
-import '../../../processing/presentation/controllers/processing_controller.dart';
 import '../../../split_config/presentation/controllers/split_config_controller.dart';
 import '../../../video_picker/presentation/controllers/video_picker_controller.dart';
+import '../../domain/folder_layout_resolver.dart';
 import '../../domain/models/exported_clip.dart';
 import '../controllers/output_controller.dart';
-import '../widgets/convert_to_shorts_dialog.dart';
 
 /// Screen presenting exported clips with sharing, full preview, storage actions,
 /// and selective indicators for unprocessed clips in the plan.
@@ -106,7 +104,14 @@ class ResultsScreen extends ConsumerWidget {
               onAction: () => _createAnother(context, ref),
             );
           }
-          final dirPath = outputDirAsync.valueOrNull ?? '';
+          final rootDir = outputDirAsync.valueOrNull ?? '';
+          final projectDir = ref.watch(projectOutputDirectoryProvider);
+          final dirPath = _resolveEffectiveDirPath(
+            projectDir: projectDir,
+            rootDir: rootDir,
+            clips: effectiveClips,
+            planBaseName: plan?.baseName,
+          );
           return _buildContent(
             context,
             ref,
@@ -188,7 +193,7 @@ class ResultsScreen extends ConsumerWidget {
                     ),
                     if (dirPath.isNotEmpty)
                       Text(
-                        'Saved to: $dirPath',
+                        'Saved to: ${_formatDisplayDirectory(dirPath)}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -228,71 +233,6 @@ class ResultsScreen extends ConsumerWidget {
             ],
           ),
         ),
-        if (clips.isNotEmpty) ...[
-          Container(
-            margin: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spaceLg,
-              vertical: AppTokens.spaceSm,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spaceMd,
-              vertical: AppTokens.spaceSm,
-            ),
-            decoration: BoxDecoration(
-              color: colorScheme.primaryContainer.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: colorScheme.primary.withValues(alpha: 0.4),
-              ),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: colorScheme.primary,
-                  radius: 16,
-                  child: const Icon(
-                    Icons.auto_awesome_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Convert to 9:16 Shorts',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                      Text(
-                        'Format into 9:16 vertical canvas with part labels ({n}/{total}) and background blur.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  icon: const Icon(Icons.movie_filter_rounded, size: 16),
-                  label: const Text('Convert'),
-                  onPressed: () =>
-                      _showConvertToShortsDialog(context, ref, clips),
-                ),
-              ],
-            ),
-          ),
-        ],
         const Divider(height: 1),
         Expanded(
           child: _buildClipsList(
@@ -310,21 +250,6 @@ class ResultsScreen extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (!isPartial && clips.isNotEmpty) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.auto_awesome_rounded),
-                      label: Text(
-                        'Convert ${clips.length == 1 ? 'Clip' : 'All ${clips.length} Clips'} to 9:16 Shorts',
-                      ),
-                      onPressed: () =>
-                          _showConvertToShortsDialog(context, ref, clips),
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceSm),
-                ],
                 if (isPartial) ...[
                   SizedBox(
                     width: double.infinity,
@@ -416,12 +341,6 @@ class ResultsScreen extends ConsumerWidget {
               AppRoutes.player,
               extra: {'clips': clips, 'initialIndex': index},
             ),
-            onConvert: () => _showConvertToShortsDialog(
-              context,
-              ref,
-              clips,
-              initialSelectedPartIndex: clip.partIndex,
-            ),
             onDelete: () => _confirmDelete(context, clip, notifier),
           );
         },
@@ -450,12 +369,6 @@ class ResultsScreen extends ConsumerWidget {
                 'initialIndex': clipIndex >= 0 ? clipIndex : 0,
               },
             ),
-            onConvert: () => _showConvertToShortsDialog(
-              context,
-              ref,
-              clips,
-              initialSelectedPartIndex: exportedClip.partIndex,
-            ),
             onDelete: () => _confirmDelete(context, exportedClip, notifier),
           );
         }
@@ -464,47 +377,6 @@ class ResultsScreen extends ConsumerWidget {
         return _buildUnprocessedPartCard(context, ref, partItem);
       },
     );
-  }
-
-  Future<void> _showConvertToShortsDialog(
-    BuildContext context,
-    WidgetRef ref,
-    List<ExportedClip> clips, {
-    int? initialSelectedPartIndex,
-  }) async {
-    if (clips.isEmpty) {
-      AppMessenger.showInfo(context, 'No clips available to convert.');
-      return;
-    }
-
-    final params = await showDialog<ConvertToShortsParams>(
-      context: context,
-      builder: (ctx) => ConvertToShortsDialog(
-        clips: clips,
-        initialSelectedPartIndex: initialSelectedPartIndex,
-      ),
-    );
-
-    if (params == null || params.selectedPartIndices.isEmpty) return;
-
-    final activeRecord = ref.read(exportJobControllerProvider).activeRecord;
-    final projectId =
-        activeRecord?.id ?? DateTime.now().millisecondsSinceEpoch.toString();
-    final plan = ref.read(planReviewControllerProvider);
-
-    final success = await ref
-        .read(processingControllerProvider.notifier)
-        .startStage2Conversion(
-          projectId: projectId,
-          selectedPartIndices: params.selectedPartIndices,
-          config: params.config,
-          replaceStrategy: params.replaceStrategy,
-          plan: plan,
-        );
-
-    if (context.mounted && success) {
-      unawaited(context.push(AppRoutes.processing));
-    }
   }
 
   Widget _buildUnprocessedPartCard(
@@ -587,6 +459,17 @@ class ResultsScreen extends ConsumerWidget {
 
   Future<void> _openFolder(BuildContext context, String dirPath) async {
     if (dirPath.isEmpty) return;
+    if (dirPath.startsWith('content://')) {
+      final result = await OpenFilex.open(dirPath);
+      if (result.type != ResultType.done && context.mounted) {
+        AppMessenger.showInfo(
+          context,
+          'Saved to: ${_formatDisplayDirectory(dirPath)}',
+        );
+      }
+      return;
+    }
+
     var path = dirPath;
     if (path.startsWith('Movies/')) {
       path = '/storage/emulated/0/$path';
@@ -601,6 +484,38 @@ class ResultsScreen extends ConsumerWidget {
     if (result.type != ResultType.done && context.mounted) {
       AppMessenger.showInfo(context, 'Folder: $path');
     }
+  }
+
+  String _resolveEffectiveDirPath({
+    required String? projectDir,
+    required String rootDir,
+    required List<ExportedClip> clips,
+    required String? planBaseName,
+  }) {
+    if (projectDir != null && projectDir.isNotEmpty) {
+      return projectDir;
+    }
+    if (clips.isNotEmpty && !clips.first.path.startsWith('content://')) {
+      return p.dirname(clips.first.path);
+    }
+    if (rootDir.isNotEmpty &&
+        !rootDir.startsWith('content://') &&
+        planBaseName != null &&
+        planBaseName.trim().isNotEmpty) {
+      return p.join(
+        rootDir,
+        FolderLayoutResolver.sanitizeFolderName(planBaseName),
+      );
+    }
+    return rootDir;
+  }
+
+  String _formatDisplayDirectory(String rawDir) {
+    if (!rawDir.startsWith('content://')) return rawDir;
+    final parsed = Uri.tryParse(rawDir);
+    if (parsed == null || parsed.pathSegments.isEmpty) return rawDir;
+    final decodedLast = Uri.decodeComponent(parsed.pathSegments.last);
+    return decodedLast.isNotEmpty ? decodedLast : rawDir;
   }
 
   void _shareAll(List<ExportedClip> clips) {
@@ -632,6 +547,7 @@ class ResultsScreen extends ConsumerWidget {
   }
 
   void _createAnother(BuildContext context, WidgetRef ref) {
+    ref.read(projectOutputDirectoryProvider.notifier).setDirectory(null);
     ref.read(videoPickerControllerProvider.notifier).clear();
     ref.read(splitConfigControllerProvider.notifier).resetForNewVideo();
     context.go(AppRoutes.create);

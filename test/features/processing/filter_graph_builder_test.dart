@@ -207,5 +207,60 @@ void main() {
         expect(filter, isNull);
       },
     );
+
+    test(
+      '9. Unknown source dimensions never emit stretching scale filter',
+      () {
+        final result = FilterGraphBuilder.build(
+          sourceWidth: 0,
+          sourceHeight: 0,
+          canvasSpec: const CanvasSpec(format: CanvasFormat.shorts916),
+          backgroundSpec:
+              const SolidColorBackgroundSpec(colorValue: 0xFFFFFFFF),
+          cropToFill: false,
+        );
+
+        expect(
+          result.simpleFilter,
+          contains('force_original_aspect_ratio=decrease'),
+        );
+        expect(result.simpleFilter, contains('pad=1080:1920'));
+        expect(result.simpleFilter, isNot('scale=1080:1920,setsar=1'));
+      },
+    );
+
+    test(
+      '10. Overlay PNG connects directly without redundant scale=in_w:in_h and handles blur 0x0 guard & videoStreamIndex',
+      () {
+        final directOverlay = FilterGraphBuilder.build(
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          canvasSpec: landscapeCanvas,
+          backgroundSpec: const SolidColorBackgroundSpec(),
+          cropToFill: false,
+          videoStreamIndex: 1,
+          overlayPngPath: '/tmp/overlay.png',
+        );
+        expect(directOverlay.filterComplex, isNot(contains('scale=in_w:in_h')));
+        expect(
+          directOverlay.filterComplex,
+          contains(
+            '[0:v:1]scale=1920:1080,setsar=1[v_base];[v_base][1:v]overlay=0:0[outv]',
+          ),
+        );
+
+        final unknownBlur = FilterGraphBuilder.build(
+          sourceWidth: 0,
+          sourceHeight: 0,
+          canvasSpec: shortsCanvas,
+          backgroundSpec: const BlurBackgroundSpec(),
+          cropToFill: false,
+        );
+        expect(
+          unknownBlur.filterComplex,
+          contains('[0:v]scale=1080:1920:force_original_aspect_ratio=decrease'),
+        );
+      },
+    );
   });
 }

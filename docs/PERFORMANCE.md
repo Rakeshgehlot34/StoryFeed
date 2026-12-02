@@ -23,11 +23,11 @@ ShortsSplitter transcode and split operations were profiled, benchmarked, and op
 | :--- | :--- | :--- | :--- |
 | **RC-PERF-01** | Slow stream copy across 30+ clips | One FFmpeg process per clip with repeated initialization, demuxing, and file opens | Single-pass segment muxer (`-f segment -segment_time 20.0 -c copy -reset_timestamps 1`) cuts all clips in 0.205s total |
 | **RC-PERF-02** | Catastrophic 1+ hour blur transcode on mobile | Applying `boxblur=15:3` on full $1080\times 1920$ resolution frames (15 iterations $\times$ 2.07 million pixels) | Downscaled blur pipeline: input is scaled to 10% resolution ($108\times 192$), blurred with `boxblur=5:1`, then upscaled bicubic |
-| **RC-PERF-03** | CPU-bound encoding & high battery drain | Software `libx264` default with `medium` preset and fixed `-r 60` forcing unnecessary frame interpolation | Hardware `h264_mediacodec` on Android devices; fallback to `libx264` with `-preset ultrafast` and native source frame rate |
+| **RC-PERF-03** | CPU-bound encoding, OOM threads, & OEM HW encoder bugs | Uncapped `-threads 8` native memory pressure on 8-core mobile / broken OEM `h264_mediacodec` pixel-stride failures | Web-parity ARM64 NEON `libx264 -preset veryfast` capped to 2–4 mobile threads (`-filter_complex_threads 2`), low-memory `main ultrafast` fallback with 4K→1080p step-down, and `FFprobe` clip validation |
 | **RC-PERF-04** | Repetitive probe overhead | FFprobe / MediaInformation probe called repeatedly for each clip segment | Video metadata cache (`_metadataCache`) keyed by video path; zero redundant probes |
-| **RC-PERF-05** | Repeated `content://` URI copies | Full video was re-copied from ContentResolver to app-private cache before every clip | Persistent session URI cache (`_resolvedUriCache`) reuses temporary streaming file across all clips |
+| **RC-PERF-05** | Repeated `content://` URI copies & `/cache` bloat | Multi-GB movie files were re-copied to app-private cache and never auto-purged across picks | Persistent session URI cache (`_resolvedUriCache`), extension-preserving `content://` streaming, and automatic purging of stale `file_picker`/UUID picker caches (`StorageUtils.purgeStaleTempMediaCache`) |
 | **RC-PERF-06** | SAF write overhead & IPC bottleneck | 64 KB streaming buffer and redundant `findFile` directory scans before writing each clip | 512 KB streaming buffer (`StorageBridge.kt`) and direct DocumentFile creation without linear folder scanning |
-| **RC-PERF-07** | Silent job hang (1+ hour without progress) | No execution timeout, blocking platform channel calls, swallowed session errors | Hard watchdog timer (`totalDuration * 3 + 30` seconds); automatically cancels and cleans hung sessions |
+| **RC-PERF-07** | Silent job hang / opaque failure at 0% | No live log ring buffer; swallowed `ReturnCode` & stderr behind generic errors | Progress-aware stall watchdog (120s idle limit / 1800s wall-clock cap); real-time log ring buffer surfaces exact `rc` and FFmpeg error line in `VideoProcessingException` |
 | **RC-PERF-08** | All-or-nothing processing | User could not process individual clips or resume failed subsets | Selective clip processing (`PartItem`, `PartItemsController`, selective export pipeline, partial History badges) |
 | **RC-PERF-09** | 16 KB page-size incompatibility on Android 15/16 | Unaligned native `.so` binaries causing runtime crashes on 16 KB kernel devices | ELF LOAD segments verified aligned to 16 KB (`0x4000`) and 64 KB (`0x10000`) via `scripts/check_16kb.sh` |
 
@@ -58,15 +58,7 @@ Generating blurred backgrounds for 9:16 vertical shorts is computationally heavy
 - Final bicubic upscale to $1080\times 1920$ is nearly free on hardware rasterizers.
 
 ### 3.3. Watchdog Timer Architecture
-To prevent infinite hangs during FFmpeg encoding or SAF I/O, `FFmpegVideoProcessor._executeSession` enforces a strict watchdog:
-```dart
-final allowedSeconds = (totalDuration * 3.0 + 30.0).clamp(60.0, 1800.0).toInt();
-final timer = Timer(Duration(seconds: allowedSeconds), () {
-  AppLogger.error('Watchdog triggered: aborting session after ${allowedSeconds}s');
-  FFmpegKit.cancel(session.getSessionId());
-  completer.complete(false);
-});
-```
+To prevent both infinite hangs and false kills during long 1080p/4K encodes, `FFmpegVideoProcessor._executeSession` enforces a progress-aware stall watchdog (120s idle limit on FFmpeg statistics updates up to an 1800s max wall-clock ceiling), logs failure tails via `getAllLogsAsString()`, and cancels hung sessions cleanly.
 
 ### 3.4. Selective Clip Processing Architecture
 Users can select arbitrary subsets of clips (e.g. clips 3, 7, and 12 of a 30-clip video):
@@ -81,5 +73,5 @@ Users can select arbitrary subsets of clips (e.g. clips 3, 7, and 12 of a 30-cli
 
 The `PerfTrace` utility (`lib/core/performance/perf_trace.dart`) records telemetry with zero personally identifiable information (PII):
 - Stage timings: source preparation, probe, FFmpeg transcode, destination write, verification, cleanup.
-- Hardware telemetry: free RAM, thermal status, CPU cores, encoder selected (`h264_mediacodec` vs `libx264`).
+- Hardware telemetry: free RAM, thermal status, CPU cores, encoder selected (`libx264-veryfast`, `libx264-baseline`, `h264_mediacodec`).
 - Diagnostics can be shared or exported via `PerfTrace.instance.shareDiagnostics()`.

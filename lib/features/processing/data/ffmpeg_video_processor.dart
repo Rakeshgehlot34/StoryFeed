@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -12,6 +14,9 @@ import '../../../../core/errors/app_exception.dart';
 import '../../../../core/logger/app_logger.dart';
 import '../../../../core/performance/perf_trace.dart';
 import '../../../../core/utils/storage_bridge.dart';
+import '../../../../core/utils/storage_utils.dart';
+import '../../split_config/domain/models/background_spec.dart';
+import '../../split_config/domain/models/canvas_spec.dart';
 import '../../audio_studio/domain/audio_studio_compiler.dart';
 import '../../audio_studio/domain/models/audio_studio_project.dart';
 import '../../convert/domain/convert_filter_compiler.dart';
@@ -24,19 +29,20 @@ import '../../merge/domain/merge_filter_compiler.dart';
 import '../../merge/domain/models/merge_project.dart';
 import '../../output/data/clip_writer_factory.dart';
 import '../../output/domain/clip_writer.dart';
+import '../../output/domain/folder_layout_resolver.dart';
 import '../../output/domain/models/storage_strategy.dart';
 import '../../screenshot/domain/models/screenshot_config.dart';
 import '../../screenshot/domain/screenshot_compiler.dart';
-import '../../split_config/domain/models/canvas_spec.dart';
 import '../../split_config/domain/models/clip_plan.dart';
 import '../../split_config/domain/models/clip_segment.dart';
 import '../../split_config/domain/models/overlay_spec.dart' as split_overlay;
 import '../../split_config/domain/models/split_config.dart';
-import '../domain/filter_graph_builder.dart';
 import '../domain/models/processing_progress.dart';
 import '../domain/models/video_metadata.dart';
 import '../domain/video_processor.dart';
 import 'overlay_renderer.dart';
+import 'shorts_safe_trim_helper.dart';
+import 'split_command_builder.dart';
 
 /// Production FFmpeg implementation wrapping ffmpeg_kit_flutter_new.
 class FFmpegVideoProcessor implements VideoProcessor {
@@ -48,13 +54,216 @@ class FFmpegVideoProcessor implements VideoProcessor {
   static final Map<String, VideoMetadata> _metadataCache = {};
   static final Map<String, String> _resolvedUriCache = {};
 
+  /// Resolves recommended mobile encoder thread count so in-process JNI
+  /// FFmpeg execution does not exhaust Android heap with 8+ concurrent frame pools.
+  @visibleForTesting
+  static int recommendedMobileThreads({
+    required int processorCount,
+    required bool isAndroid,
+    required bool is4k,
+  }) {
+    if (!isAndroid) {
+      return processorCount.clamp(2, 8);
+    }
+    if (is4k) {
+      return 2;
+    }
+    return processorCount.clamp(2, 4);
+  }
+
+  /// Extracts a concise single-line root error summary from FFmpeg logs.
+  @visibleForTesting
+  static String? extractErrorSummary(String? rawLogs) {
+    if (rawLogs == null || rawLogs.trim().isEmpty) return null;
+    final lines = rawLogs
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return null;
+
+    const errorKeywords = <String>[
+      'no space left',
+      'not enough memory',
+      'cannot allocate',
+      'error while opening',
+      'error configuring',
+      'error initializing',
+      'error muxing',
+      'error parsing',
+      'invalid',
+      'unsupported',
+      'matches no streams',
+      'cannot open',
+      'no such file',
+      'permission denied',
+      'nothing was encoded',
+      'output file is empty',
+      'ended prematurely',
+      'conversion failed',
+      'failed',
+      'error',
+    ];
+
+    final candidates = <String>[];
+    for (final line in lines) {
+      final lower = line.toLowerCase();
+      if (lower == 'conversion failed!' || lower == 'conversion failed') {
+        continue;
+      }
+      if (errorKeywords.any(lower.contains)) {
+        candidates.add(line);
+      }
+    }
+
+    final chosen = candidates.isNotEmpty
+        ? candidates.last
+        : lines.lastWhere(
+            (l) => !l.toLowerCase().startsWith('conversion failed'),
+            orElse: () => lines.last,
+          );
+    return chosen.length > 180 ? '${chosen.substring(0, 177)}...' : chosen;
+  }
+
+  /// Selects the primary video stream index (skipping embedded `attached_pic` cover art)
+  /// and the default/first valid audio stream index (matching Web `server.py`).
+  @visibleForTesting
+  static ({int videoStreamPos, int defaultAudioIndex}) selectStreamIndices(
+    List<Map<String, dynamic>> streamProps,
+  ) {
+    int videoPos = 0;
+    int selectedVideoPos = 0;
+    bool foundMainVideo = false;
+    bool foundAnyVideo = false;
+    int firstVideoPos = 0;
+
+    int audioPos = 0;
+    int defaultAudioIdx = 0;
+    bool foundDefaultAudio = false;
+
+    for (final stream in streamProps) {
+      final type = stream['codec_type']?.toString();
+      if (type == 'video') {
+        final disp = stream['disposition'];
+        final isAttachedPic = disp is Map &&
+            (disp['attached_pic'] == 1 ||
+                disp['attached_pic'] == true ||
+                disp['attached_pic']?.toString() == '1');
+        if (!foundAnyVideo) {
+          foundAnyVideo = true;
+          firstVideoPos = videoPos;
+        }
+        if (!isAttachedPic && !foundMainVideo) {
+          foundMainVideo = true;
+          selectedVideoPos = videoPos;
+        }
+        videoPos++;
+      } else if (type == 'audio') {
+        final disp = stream['disposition'];
+        final isDefault = disp is Map &&
+            (disp['default'] == 1 ||
+                disp['default'] == true ||
+                disp['default']?.toString() == '1');
+        if (isDefault && !foundDefaultAudio) {
+          foundDefaultAudio = true;
+          defaultAudioIdx = audioPos;
+        }
+        audioPos++;
+      }
+    }
+
+    if (!foundMainVideo && foundAnyVideo) {
+      selectedVideoPos = firstVideoPos;
+    }
+
+    return (
+      videoStreamPos: selectedVideoPos,
+      defaultAudioIndex: defaultAudioIdx,
+    );
+  }
+
+  static void _evictDeletedCachedEntries() {
+    _resolvedUriCache.removeWhere(
+      (_, cachedPath) => !File(cachedPath).existsSync(),
+    );
+    _metadataCache.removeWhere(
+      (key, _) => !key.startsWith('content://') && !File(key).existsSync(),
+    );
+  }
+
+  static Future<String> _resolveLocalMediaPath({
+    required String sourcePath,
+    required String tempPrefix,
+    String defaultExtension = '.mp4',
+    bool requireExisting = true,
+  }) async {
+    _evictDeletedCachedEntries();
+
+    if (!sourcePath.startsWith('content://')) {
+      if (requireExisting) {
+        final file = File(sourcePath);
+        if (!await file.exists()) {
+          throw StorageAccessException(
+            'Media file does not exist on device',
+            path: sourcePath,
+          );
+        }
+      }
+      return sourcePath;
+    }
+
+    final cachedTemp = _resolvedUriCache[sourcePath];
+    if (cachedTemp != null &&
+        File(cachedTemp).existsSync() &&
+        File(cachedTemp).lengthSync() > 0) {
+      return cachedTemp;
+    }
+
+    String ext = p.extension(sourcePath).split('?').first;
+    if (ext.isEmpty ||
+        ext.length > 6 ||
+        !RegExp(r'^\.[a-zA-Z0-9]+$').hasMatch(ext)) {
+      final displayName = await StorageBridge.resolveMediaDisplayName(
+        pathOrUri: sourcePath,
+      );
+      if (displayName != null) {
+        final inferred = p.extension(displayName);
+        if (inferred.isNotEmpty &&
+            inferred.length <= 6 &&
+            RegExp(r'^\.[a-zA-Z0-9]+$').hasMatch(inferred)) {
+          ext = inferred;
+        }
+      }
+    }
+    if (ext.isEmpty) ext = defaultExtension;
+
+    final tempDir = await getTemporaryDirectory();
+    final destPath = p.join(
+      tempDir.path,
+      '${tempPrefix}_${DateTime.now().millisecondsSinceEpoch}$ext',
+    );
+    final resolved = await StorageBridge.copyContentUriToTempFile(
+      contentUri: sourcePath,
+      tempDestPath: destPath,
+    );
+    _resolvedUriCache[sourcePath] = resolved;
+    return resolved;
+  }
+
   @override
   Future<VideoMetadata> getMetadata(String videoPath) async {
+    _evictDeletedCachedEntries();
+
     // Return cached metadata if file is still accessible
     if (_metadataCache.containsKey(videoPath)) {
-      if (videoPath.startsWith('content://') || File(videoPath).existsSync()) {
+      final cachedUriFile = _resolvedUriCache[videoPath];
+      final stillExists = videoPath.startsWith('content://')
+          ? (cachedUriFile == null || File(cachedUriFile).existsSync())
+          : File(videoPath).existsSync();
+      if (stillExists) {
         return _metadataCache[videoPath]!;
       }
+      _metadataCache.remove(videoPath);
     }
 
     String resolvedPath = videoPath;
@@ -62,24 +271,12 @@ class FFmpegVideoProcessor implements VideoProcessor {
 
     try {
       if (videoPath.startsWith('content://')) {
-        if (_resolvedUriCache.containsKey(videoPath)) {
-          final cachedTemp = _resolvedUriCache[videoPath]!;
-          if (File(cachedTemp).existsSync() &&
-              File(cachedTemp).lengthSync() > 0) {
-            resolvedPath = cachedTemp;
-          }
-        }
-        if (resolvedPath == videoPath) {
-          final tempDir = await getTemporaryDirectory();
-          tempStreamedFile = p.join(
-            tempDir.path,
-            'probe_stream_${DateTime.now().millisecondsSinceEpoch}.mp4',
-          );
-          resolvedPath = await StorageBridge.copyContentUriToTempFile(
-            contentUri: videoPath,
-            tempDestPath: tempStreamedFile,
-          );
-          _resolvedUriCache[videoPath] = resolvedPath;
+        resolvedPath = await _resolveLocalMediaPath(
+          sourcePath: videoPath,
+          tempPrefix: 'probe_stream',
+        );
+        if (resolvedPath != videoPath) {
+          tempStreamedFile = resolvedPath;
         }
       }
 
@@ -117,58 +314,78 @@ class FFmpegVideoProcessor implements VideoProcessor {
       double sar = 1.0;
 
       final streams = mediaInfo.getStreams();
+      final streamPropMaps = <Map<String, dynamic>>[];
+      for (final stream in streams) {
+        final rawProps = stream.getAllProperties();
+        final map = <String, dynamic>{};
+        if (rawProps != null) {
+          rawProps.forEach((k, v) => map[k.toString()] = v);
+        }
+        map.putIfAbsent('codec_type', () => stream.getType());
+        map.putIfAbsent('width', () => stream.getWidth());
+        map.putIfAbsent('height', () => stream.getHeight());
+        streamPropMaps.add(map);
+      }
+
+      final selected = selectStreamIndices(streamPropMaps);
+
+      int currentVideoPos = -1;
       for (final stream in streams) {
         if (stream.getType() == 'audio') {
           hasAudio = true;
         }
-        if (stream.getType() == 'video' && width == 0) {
-          width = stream.getWidth() ?? 0;
-          height = stream.getHeight() ?? 0;
+        if (stream.getType() == 'video') {
+          currentVideoPos++;
+          if (currentVideoPos == selected.videoStreamPos && width == 0) {
+            width = stream.getWidth() ?? 0;
+            height = stream.getHeight() ?? 0;
 
-          final streamDurStr = stream.getStringProperty('duration');
-          if (streamDurStr != null) {
-            final sDur = double.tryParse(streamDurStr) ?? 0.0;
-            if (sDur > 0.0 &&
-                (durationSeconds <= 0.0 || sDur < durationSeconds)) {
-              durationSeconds = sDur;
-            }
-          }
-
-          final rFrameRate = stream.getRealFrameRate();
-          if (rFrameRate != null && rFrameRate.contains('/')) {
-            final parts = rFrameRate.split('/');
-            final num = double.tryParse(parts[0]) ?? 30.0;
-            final den = double.tryParse(parts[1]) ?? 1.0;
-            if (den > 0) fps = num / den;
-          } else if (rFrameRate != null) {
-            fps = double.tryParse(rFrameRate) ?? 30.0;
-          }
-
-          final allProps = stream.getAllProperties();
-          if (allProps != null) {
-            final tags = allProps['tags'];
-            if (tags is Map) {
-              final rotateStr = tags['rotate']?.toString();
-              if (rotateStr != null) {
-                rotation = int.tryParse(rotateStr) ?? 0;
+            final streamDurStr = stream.getStringProperty('duration');
+            if (streamDurStr != null) {
+              final sDur = double.tryParse(streamDurStr) ?? 0.0;
+              if (sDur > 0.0 &&
+                  (durationSeconds <= 0.0 || sDur < durationSeconds)) {
+                durationSeconds = sDur;
               }
             }
-            final sideDataList = allProps['side_data_list'];
-            if (sideDataList is List) {
-              for (final sd in sideDataList) {
-                if (sd is Map && sd['rotation'] != null) {
-                  rotation =
-                      int.tryParse(sd['rotation'].toString()) ?? rotation;
+
+            final rFrameRate = stream.getRealFrameRate();
+            if (rFrameRate != null && rFrameRate.contains('/')) {
+              final parts = rFrameRate.split('/');
+              final num = double.tryParse(parts[0]) ?? 30.0;
+              final den = double.tryParse(parts[1]) ?? 1.0;
+              if (den > 0) fps = num / den;
+            } else if (rFrameRate != null) {
+              fps = double.tryParse(rFrameRate) ?? 30.0;
+            }
+
+            final allProps = stream.getAllProperties();
+            if (allProps != null) {
+              final tags = allProps['tags'];
+              if (tags is Map) {
+                final rotateStr = tags['rotate']?.toString();
+                if (rotateStr != null) {
+                  rotation = int.tryParse(rotateStr) ?? 0;
                 }
               }
-            }
-            final sarStr = stream.getSampleAspectRatio() ??
-                allProps['sample_aspect_ratio']?.toString();
-            if (sarStr != null && sarStr.contains(':')) {
-              final parts = sarStr.split(':');
-              final num = double.tryParse(parts[0]) ?? 1.0;
-              final den = double.tryParse(parts[1]) ?? 1.0;
-              if (den > 0) sar = num / den;
+              final sideDataList = allProps['side_data_list'];
+              if (sideDataList is List) {
+                for (final sd in sideDataList) {
+                  if (sd is Map && sd['rotation'] != null) {
+                    rotation =
+                        double.tryParse(sd['rotation'].toString())?.round() ??
+                            rotation;
+                  }
+                }
+              }
+              final sarStr = stream.getSampleAspectRatio() ??
+                  allProps['sample_aspect_ratio']?.toString();
+              if (sarStr != null && sarStr.contains(':')) {
+                final parts = sarStr.split(':');
+                final num = double.tryParse(parts[0]) ?? 1.0;
+                final den = double.tryParse(parts[1]) ?? 1.0;
+                if (den > 0) sar = num / den;
+              }
             }
           }
         }
@@ -186,6 +403,8 @@ class FFmpegVideoProcessor implements VideoProcessor {
         hasAudio: hasAudio,
         rotation: rotation,
         sar: sar,
+        videoStreamIndex: selected.videoStreamPos,
+        defaultAudioIndex: selected.defaultAudioIndex,
       );
       _metadataCache[videoPath] = metadata;
       return metadata;
@@ -197,14 +416,60 @@ class FFmpegVideoProcessor implements VideoProcessor {
     }
   }
 
-  static bool _areSegmentsContiguous(List<ClipSegment> segs) {
-    if (segs.isEmpty) return false;
-    for (int i = 0; i < segs.length - 1; i++) {
-      if ((segs[i].endSeconds - segs[i + 1].startSeconds).abs() > 0.05) {
-        return false;
+  Future<
+      ({
+        Directory tempCacheDir,
+        String resolvedInputPath,
+        String? newlyStreamedInputPath,
+      })> _prepareTempSpaceAndInput({
+    required String inputPath,
+    required String streamPrefix,
+    Set<String> extraPreservePaths = const {},
+  }) async {
+    final tempCacheDir = await getTemporaryDirectory();
+
+    final preservePaths = <String>{
+      if (!inputPath.startsWith('content://')) inputPath,
+      if (_resolvedUriCache.containsKey(inputPath))
+        _resolvedUriCache[inputPath]!,
+      ...extraPreservePaths,
+    };
+    await StorageUtils.purgeStaleTempMediaCache(
+      preservePaths: preservePaths,
+      overrideTempDir: tempCacheDir,
+    );
+
+    const minRequiredBytes = 250 * 1024 * 1024;
+    final freeBytes = await StorageBridge.getFreeDiskSpace(tempCacheDir.path);
+    if (freeBytes < minRequiredBytes) {
+      throw InsufficientStorageException(
+        'Insufficient storage space. At least 250MB free space required.',
+        requiredBytes: minRequiredBytes,
+        availableBytes: freeBytes,
+      );
+    }
+
+    String resolvedInputPath = inputPath;
+    String? newlyStreamedInput;
+    if (inputPath.startsWith('content://')) {
+      final wasCached = _resolvedUriCache.containsKey(inputPath) &&
+          File(_resolvedUriCache[inputPath]!).existsSync() &&
+          File(_resolvedUriCache[inputPath]!).lengthSync() > 0;
+      resolvedInputPath = await _resolveLocalMediaPath(
+        sourcePath: inputPath,
+        tempPrefix: streamPrefix,
+      );
+      if (!wasCached && resolvedInputPath != inputPath) {
+        newlyStreamedInput = resolvedInputPath;
+        _trackedTempFiles.add(newlyStreamedInput);
       }
     }
-    return true;
+
+    return (
+      tempCacheDir: tempCacheDir,
+      resolvedInputPath: resolvedInputPath,
+      newlyStreamedInputPath: newlyStreamedInput,
+    );
   }
 
   @override
@@ -226,41 +491,46 @@ class FFmpegVideoProcessor implements VideoProcessor {
       onListen: () async {
         final totalClips = segments.length;
         final outputPaths = <String>[];
-        String resolvedInputPath = inputPath;
         String? tempStreamedInput;
+        String? tempStreamedBgImage;
+        var activeClipIndex = 0;
+        var activeClipName = '';
 
         try {
-          // Pre-flight check: free space
-          final freeBytes = await StorageBridge.getFreeDiskSpace();
-          const minRequiredBytes = 250 * 1024 * 1024;
-          if (freeBytes < minRequiredBytes) {
-            throw const StorageAccessException(
-              'Insufficient storage space. At least 250MB free space required.',
-              path: 'device_storage',
-            );
-          }
+          final prep = await _prepareTempSpaceAndInput(
+            inputPath: inputPath,
+            streamPrefix: 'source_stream',
+            extraPreservePaths: {
+              if (plan?.backgroundSpec is ImageBackgroundSpec)
+                (plan!.backgroundSpec as ImageBackgroundSpec).imagePath,
+            },
+          );
+          final tempCacheDir = prep.tempCacheDir;
+          final resolvedInputPath = prep.resolvedInputPath;
+          tempStreamedInput = prep.newlyStreamedInputPath;
 
-          // Handle content:// URI streaming with cache reuse
-          if (inputPath.startsWith('content://')) {
-            if (_resolvedUriCache.containsKey(inputPath)) {
-              final cachedPath = _resolvedUriCache[inputPath]!;
-              if (File(cachedPath).existsSync() &&
-                  File(cachedPath).lengthSync() > 0) {
-                resolvedInputPath = cachedPath;
-              }
+          // Resolve custom ImageBackgroundSpec path (streams content:// URIs or validates local path)
+          ClipPlan? effectivePlan = plan;
+          if (effectivePlan != null &&
+              effectivePlan.backgroundSpec is ImageBackgroundSpec) {
+            final bgSpec = effectivePlan.backgroundSpec as ImageBackgroundSpec;
+            final wasBgCached = !bgSpec.imagePath.startsWith('content://') ||
+                (_resolvedUriCache.containsKey(bgSpec.imagePath) &&
+                    File(_resolvedUriCache[bgSpec.imagePath]!).existsSync());
+            final resolvedBgPath = await _resolveLocalMediaPath(
+              sourcePath: bgSpec.imagePath,
+              tempPrefix: 'bg_image',
+              defaultExtension: '.jpg',
+              requireExisting: true,
+            );
+            if (!wasBgCached && resolvedBgPath != bgSpec.imagePath) {
+              tempStreamedBgImage = resolvedBgPath;
+              _trackedTempFiles.add(tempStreamedBgImage);
             }
-            if (resolvedInputPath == inputPath) {
-              final tempDir = await getTemporaryDirectory();
-              tempStreamedInput = p.join(
-                tempDir.path,
-                'source_stream_${DateTime.now().millisecondsSinceEpoch}.mp4',
+            if (resolvedBgPath != bgSpec.imagePath) {
+              effectivePlan = effectivePlan.copyWith(
+                backgroundSpec: ImageBackgroundSpec(imagePath: resolvedBgPath),
               );
-              _trackedTempFiles.add(tempStreamedInput);
-              resolvedInputPath = await StorageBridge.copyContentUriToTempFile(
-                contentUri: inputPath,
-                tempDestPath: tempStreamedInput,
-              );
-              _resolvedUriCache[inputPath] = resolvedInputPath;
             }
           }
 
@@ -275,8 +545,37 @@ class FFmpegVideoProcessor implements VideoProcessor {
                     : 'Movies/StoryFeed/$baseName',
               );
 
-          final tempCacheDir = await getTemporaryDirectory();
           final sourceMeta = await getMetadata(resolvedInputPath);
+
+          // Ensure enough headroom in app temp cache for clip + +faststart moov rewrite
+          final sourceDurationSec = sourceMeta.duration.inMilliseconds / 1000.0;
+          if (segments.isNotEmpty &&
+              sourceDurationSec > 0 &&
+              sourceMeta.sizeInBytes > 0) {
+            final maxClipSec = segments
+                .map((s) => s.durationSeconds)
+                .fold<double>(0.0, math.max);
+            final estClipBytes = (sourceMeta.sizeInBytes *
+                    (maxClipSec / sourceDurationSec).clamp(0.0, 1.0))
+                .round();
+            const minRequiredBytes = 250 * 1024 * 1024;
+            final requiredTempBytes = math.max(
+              minRequiredBytes,
+              (estClipBytes * 2.5).round().clamp(
+                    minRequiredBytes,
+                    1500 * 1024 * 1024,
+                  ),
+            );
+            final currentFreeBytes =
+                await StorageBridge.getFreeDiskSpace(tempCacheDir.path);
+            if (currentFreeBytes < requiredTempBytes) {
+              throw InsufficientStorageException(
+                'Not enough temporary device space for encoding clip buffers.',
+                requiredBytes: requiredTempBytes,
+                availableBytes: currentFreeBytes,
+              );
+            }
+          }
 
           controller.add(
             ProcessingProgress(
@@ -287,186 +586,7 @@ class FFmpegVideoProcessor implements VideoProcessor {
             ),
           );
 
-          // High-Performance Single-Pass Stream Copy Optimization
-          final canUseSinglePass = mode == SplitMode.fast &&
-              aspectRatio == AspectRatioOption.original &&
-              totalClips > 1 &&
-              segments.first.startSeconds < 0.05 &&
-              _areSegmentsContiguous(segments) &&
-              segments.every(
-                (s) =>
-                    (s.durationSeconds - segments.first.durationSeconds).abs() <
-                    0.001,
-              );
-
-          if (canUseSinglePass) {
-            AppLogger.info(
-              'Fast mode: executing single-pass segment muxer for $totalClips clips',
-            );
-            final segTime = segments.first.durationSeconds.toStringAsFixed(3);
-            final firstStart = segments.first.startSeconds.toStringAsFixed(3);
-            final totalSelectedDuration = segments.fold<double>(
-              0.0,
-              (sum, s) => sum + s.durationSeconds,
-            );
-            final segPrefix = 'seg_${DateTime.now().millisecondsSinceEpoch}';
-            final segPattern = p.join(
-              tempCacheDir.path,
-              '${segPrefix}_%03d.mp4',
-            );
-
-            final singlePassArgs = [
-              '-y',
-              '-ss',
-              firstStart,
-              '-i',
-              resolvedInputPath,
-              '-t',
-              totalSelectedDuration.toStringAsFixed(3),
-              '-c',
-              'copy',
-              '-map',
-              '0:v?',
-              '-map',
-              '0:a?',
-              '-f',
-              'segment',
-              '-segment_time',
-              segTime,
-              '-reset_timestamps',
-              '1',
-              segPattern,
-            ];
-
-            final singlePassSuccess = await _executeSession(
-              singlePassArgs,
-              totalSelectedDuration,
-              (prog) {
-                if (!_isCancelled && !controller.isClosed) {
-                  controller.add(
-                    ProcessingProgress(
-                      status: ProcessingStatus.processing,
-                      currentClipIndex: (prog * totalClips).ceil().clamp(
-                            1,
-                            totalClips,
-                          ),
-                      totalClips: totalClips,
-                      currentClipName: 'Single-pass splitting...',
-                      currentClipProgress: prog,
-                      overallProgress: prog,
-                      outputPaths: List.unmodifiable(outputPaths),
-                    ),
-                  );
-                }
-              },
-              timeout: const Duration(seconds: 60),
-            );
-
-            if (singlePassSuccess) {
-              for (int i = 0; i < totalClips; i++) {
-                final genPath = p.join(
-                  tempCacheDir.path,
-                  '${segPrefix}_${i.toString().padLeft(3, '0')}.mp4',
-                );
-                final genFile = File(genPath);
-                if (await genFile.exists() && await genFile.length() > 0) {
-                  final segment = segments[i];
-
-                  String effectiveGenPath = genPath;
-                  // Strictly enforce Domain Invariant #1 (Hard 180s Cap)
-                  try {
-                    final probeSession =
-                        await FFprobeKit.getMediaInformation(genPath);
-                    final mediaInfo = probeSession.getMediaInformation();
-                    final dur =
-                        double.tryParse(mediaInfo?.getDuration() ?? '') ??
-                            segment.durationSeconds;
-                    if (dur > AppConstants.maxClipDurationSeconds) {
-                      AppLogger.warning(
-                        'Single-pass segment ${segment.formattedName} exceeded 180s ($dur s). Clamping to 180.0s.',
-                      );
-                      final clampedPath = p.join(
-                        tempCacheDir.path,
-                        'clamped_seg_${i}_${DateTime.now().millisecondsSinceEpoch}.mp4',
-                      );
-                      _trackedTempFiles.add(clampedPath);
-                      final clampSuccess = await _executeSession(
-                        [
-                          '-y',
-                          '-i',
-                          genPath,
-                          '-t',
-                          AppConstants.maxClipDurationSeconds
-                              .toStringAsFixed(3),
-                          '-c:v',
-                          'libx264',
-                          '-preset',
-                          'ultrafast',
-                          '-c:a',
-                          'copy',
-                          '-movflags',
-                          '+faststart',
-                          clampedPath,
-                        ],
-                        AppConstants.maxClipDurationSeconds.toDouble(),
-                        (_) {},
-                      );
-                      if (clampSuccess &&
-                          await File(clampedPath).exists() &&
-                          await File(clampedPath).length() > 0) {
-                        _safeDelete(genPath);
-                        effectiveGenPath = clampedPath;
-                      }
-                    }
-                  } catch (e) {
-                    AppLogger.warning('Segment duration check error: $e');
-                  }
-
-                  final destUri = await activeWriter.writeClip(
-                    sourceTempFile: File(effectiveGenPath),
-                    fileName: segment.formattedName,
-                    duplicateHandling: duplicateHandling,
-                  );
-                  outputPaths.add(destUri);
-                  _safeDelete(effectiveGenPath);
-                  controller.add(
-                    ProcessingProgress(
-                      status: ProcessingStatus.processing,
-                      currentClipIndex: i + 1,
-                      totalClips: totalClips,
-                      currentClipName: segment.formattedName,
-                      currentClipProgress: 1.0,
-                      overallProgress: (i + 1) / totalClips,
-                      outputPaths: List.unmodifiable(outputPaths),
-                    ),
-                  );
-                }
-              }
-
-              if (outputPaths.length == totalClips) {
-                AppLogger.info(
-                  'Single-pass segment muxing completed for all $totalClips clips',
-                );
-                controller.add(
-                  ProcessingProgress(
-                    status: ProcessingStatus.completed,
-                    currentClipIndex: totalClips,
-                    totalClips: totalClips,
-                    currentClipProgress: 1.0,
-                    overallProgress: 1.0,
-                    currentClipName: 'All clips generated successfully',
-                    outputPaths: List.unmodifiable(outputPaths),
-                  ),
-                );
-                await controller.close();
-                return;
-              }
-            }
-            AppLogger.warning(
-              'Single-pass segment muxing incomplete; falling back to per-clip loop',
-            );
-          }
-
+          // Process strictly one clip at a time cleanly matching Web pipeline.
           for (int i = 0; i < totalClips; i++) {
             if (_isCancelled) {
               _emitCancelled(controller, i + 1, totalClips, outputPaths);
@@ -488,6 +608,8 @@ class FFmpegVideoProcessor implements VideoProcessor {
             );
 
             final clipName = segment.formattedName;
+            activeClipIndex = i + 1;
+            activeClipName = clipName;
             final tempClipPath = p.join(
               tempCacheDir.path,
               'temp_${segment.index}_${DateTime.now().millisecondsSinceEpoch}.mp4',
@@ -502,25 +624,24 @@ class FFmpegVideoProcessor implements VideoProcessor {
                 currentClipName: clipName,
                 currentClipProgress: 0.0,
                 overallProgress: i / totalClips,
-                stageLabel: mode == SplitMode.fast
-                    ? 'Splitting clip ${i + 1} of $totalClips...'
-                    : 'Cropping & converting to 9:16 (${i + 1}/$totalClips)...',
+                stageLabel: 'Encoding clip ${i + 1} of $totalClips...',
                 outputPaths: List.unmodifiable(outputPaths),
               ),
             );
 
             // Render text overlay to PNG if resolved message exists
             String? tempOverlayPng;
-            final planItem = plan?.items.cast<ClipPlanItem?>().firstWhere(
-                  (item) => item?.index == segment.index,
-                  orElse: () => null,
-                );
+            final planItem =
+                effectivePlan?.items.cast<ClipPlanItem?>().firstWhere(
+                      (item) => item?.index == segment.index,
+                      orElse: () => null,
+                    );
 
             final hasPrimary = planItem?.resolvedMessage != null &&
                 planItem!.resolvedMessage!.trim().isNotEmpty;
             final hasSecondary = planItem?.resolvedSecondaryMessage != null &&
                 planItem!.resolvedSecondaryMessage!.trim().isNotEmpty;
-            if ((hasPrimary || hasSecondary) && plan != null) {
+            if ((hasPrimary || hasSecondary) && effectivePlan != null) {
               tempOverlayPng = p.join(
                 tempCacheDir.path,
                 'overlay_${segment.index}_${DateTime.now().millisecondsSinceEpoch}.png',
@@ -531,10 +652,10 @@ class FFmpegVideoProcessor implements VideoProcessor {
                 text: planItem.resolvedMessage ?? '',
                 secondaryText: planItem.resolvedSecondaryMessage,
                 secondaryPosition:
-                    plan.overlaySpec.position.oppositeVerticalPosition,
-                width: plan.canvasSpec.width,
-                height: plan.canvasSpec.height,
-                overlaySpec: plan.overlaySpec,
+                    effectivePlan.overlaySpec.position.oppositeVerticalPosition,
+                width: effectivePlan.canvasSpec.width,
+                height: effectivePlan.canvasSpec.height,
+                overlaySpec: effectivePlan.overlaySpec,
                 outputPath: tempOverlayPng,
               );
             }
@@ -546,9 +667,11 @@ class FFmpegVideoProcessor implements VideoProcessor {
                 tempOutputPath: tempClipPath,
                 mode: mode,
                 aspectRatio: aspectRatio,
-                plan: plan,
+                plan: effectivePlan,
+                planItem: planItem,
                 sourceMeta: sourceMeta,
                 overlayPngPath: tempOverlayPng,
+                tempCacheDir: tempCacheDir,
                 totalDuration: segment.durationSeconds,
                 onProgress: (clipProgress) {
                   if (!_isCancelled && !controller.isClosed) {
@@ -561,9 +684,7 @@ class FFmpegVideoProcessor implements VideoProcessor {
                         currentClipName: clipName,
                         currentClipProgress: clipProgress,
                         overallProgress: (i + clipProgress) / totalClips,
-                        stageLabel: mode == SplitMode.fast
-                            ? 'Splitting frames ($percent%)...'
-                            : 'Cropping & converting frames ($percent%)...',
+                        stageLabel: 'Encoding frames ($percent%)...',
                         outputPaths: List.unmodifiable(outputPaths),
                       ),
                     );
@@ -635,18 +756,12 @@ class FFmpegVideoProcessor implements VideoProcessor {
               final probedDuration =
                   double.tryParse(rawDuration ?? '') ?? segment.durationSeconds;
 
-              // In precise mode, the clip was already encoded with -t duration.
-              // Container audio packet boundaries may cause probed duration to be e.g. 180.03s,
-              // which is completely normal container padding. Only clamp if in fast stream copy
-              // mode (which snaps to keyframes up to e.g. 187s) or if precise mode significantly
-              // exceeded the cap (> 180.5s).
-              final clampThreshold = mode == SplitMode.precise
-                  ? AppConstants.maxClipDurationSeconds + 0.5
-                  : AppConstants.maxClipDurationSeconds.toDouble();
+              // Enforce strict < 180.0s Shorts ceiling so AAC priming & B-frame delay never bump YouTube to 3:01.
+              const clampThreshold = AppConstants.maxClipDurationSeconds - 0.1;
 
               if (probedDuration > clampThreshold) {
                 AppLogger.warning(
-                  'Clip $clipName duration (${probedDuration.toStringAsFixed(2)}s) exceeded ${clampThreshold}s. Clamping precisely to 180.0s.',
+                  'Clip $clipName duration (${probedDuration.toStringAsFixed(2)}s) exceeded ${clampThreshold}s. Clamping safely to ${AppConstants.effectiveShortsMaxDurationSeconds}s.',
                 );
                 if (!controller.isClosed) {
                   controller.add(
@@ -657,7 +772,7 @@ class FFmpegVideoProcessor implements VideoProcessor {
                       currentClipName: clipName,
                       currentClipProgress: 1.0,
                       overallProgress: (i + 0.96) / totalClips,
-                      stageLabel: 'Trimming to 180s Shorts limit...',
+                      stageLabel: 'Trimming to safe Shorts limit (<3:00)...',
                       outputPaths: List.unmodifiable(outputPaths),
                     ),
                   );
@@ -674,13 +789,16 @@ class FFmpegVideoProcessor implements VideoProcessor {
                   '-i',
                   tempClipPath,
                   '-t',
-                  AppConstants.maxClipDurationSeconds.toStringAsFixed(3),
+                  AppConstants.effectiveShortsMaxDurationSeconds
+                      .toStringAsFixed(3),
                   '-c:v',
                   'libx264',
                   '-preset',
                   'ultrafast',
                   '-c:a',
                   'copy',
+                  '-avoid_negative_ts',
+                  'make_zero',
                   '-movflags',
                   '+faststart',
                   clampedTempPath,
@@ -688,7 +806,7 @@ class FFmpegVideoProcessor implements VideoProcessor {
 
                 final clampSuccess = await _executeSession(
                   clampArgs,
-                  AppConstants.maxClipDurationSeconds.toDouble(),
+                  AppConstants.effectiveShortsMaxDurationSeconds,
                   (clampProg) {
                     if (!_isCancelled && !controller.isClosed) {
                       final clampPct = (clampProg * 100).toInt();
@@ -810,8 +928,12 @@ class FFmpegVideoProcessor implements VideoProcessor {
             controller.add(
               ProcessingProgress(
                 status: ProcessingStatus.error,
-                currentClipIndex: outputPaths.length + 1,
+                currentClipIndex: activeClipIndex > 0
+                    ? activeClipIndex
+                    : outputPaths.length + 1,
                 totalClips: totalClips,
+                currentClipName: activeClipName,
+                stageLabel: 'Failed',
                 errorMessage: e.toString(),
                 outputPaths: List.unmodifiable(outputPaths),
               ),
@@ -822,6 +944,9 @@ class FFmpegVideoProcessor implements VideoProcessor {
         } finally {
           if (tempStreamedInput != null) {
             _safeDelete(tempStreamedInput);
+          }
+          if (tempStreamedBgImage != null) {
+            _safeDelete(tempStreamedBgImage);
           }
           _cleanupAllTempFiles();
         }
@@ -834,6 +959,89 @@ class FFmpegVideoProcessor implements VideoProcessor {
     return controller.stream;
   }
 
+  /// Builds a concise, diagnostic failure message combining exit code, FFmpeg stderr,
+  /// timeout status, or output verification details.
+  @visibleForTesting
+  static String formatFailureMessage({
+    required String clipName,
+    required int? primaryReturnCode,
+    required bool primaryTimedOut,
+    required String? primaryErrorSummary,
+    required String? primaryVerifyReason,
+    required int? fallbackReturnCode,
+    required bool fallbackTimedOut,
+    required String? fallbackErrorSummary,
+    required String? fallbackVerifyReason,
+  }) {
+    final detail = fallbackErrorSummary ??
+        fallbackVerifyReason ??
+        primaryErrorSummary ??
+        primaryVerifyReason ??
+        (fallbackTimedOut || primaryTimedOut
+            ? 'FFmpeg timed out with 0 frame progress (120s idle watchdog)'
+            : null);
+    final code = fallbackReturnCode ?? primaryReturnCode;
+    final rcTag = code != null ? ' (rc=$code)' : '';
+    if (detail != null && detail.trim().isNotEmpty) {
+      return 'FFmpeg failed to transcode clip: $clipName$rcTag — $detail';
+    }
+    return 'FFmpeg failed to transcode clip: $clipName$rcTag';
+  }
+
+  Future<({bool isValid, String? reason})> _verifyEncodedClipDetailed(
+    String outputPath,
+    double expectedDurationSeconds,
+  ) async {
+    final file = File(outputPath);
+    if (!await file.exists()) {
+      return (isValid: false, reason: 'Output file was not created');
+    }
+    final len = await file.length();
+    if (len <= 1024) {
+      return (
+        isValid: false,
+        reason: 'Output clip is empty/too small ($len bytes)',
+      );
+    }
+
+    try {
+      final probeSession = await FFprobeKit.getMediaInformation(outputPath);
+      final info = probeSession.getMediaInformation();
+      if (info == null) {
+        return (
+          isValid: false,
+          reason: 'FFprobe could not read generated MP4 container',
+        );
+      }
+
+      final streams = info.getStreams();
+      final hasValidVideoStream = streams.any(
+        (s) =>
+            s.getType() == 'video' &&
+            (s.getWidth() ?? 0) > 0 &&
+            (s.getHeight() ?? 0) > 0,
+      );
+      if (!hasValidVideoStream) {
+        return (
+          isValid: false,
+          reason: 'Generated MP4 contains no valid video stream',
+        );
+      }
+
+      final probedDuration = double.tryParse(info.getDuration() ?? '0') ?? 0.0;
+      if (expectedDurationSeconds > 0.5 && probedDuration <= 0.1) {
+        return (
+          isValid: false,
+          reason:
+              'Generated clip duration was ${probedDuration.toStringAsFixed(2)}s',
+        );
+      }
+      return (isValid: true, reason: null);
+    } catch (_) {
+      return (isValid: true, reason: null);
+    }
+  }
+
   Future<void> _transcodeClipWithFallback({
     required String inputPath,
     required ClipSegment segment,
@@ -841,113 +1049,148 @@ class FFmpegVideoProcessor implements VideoProcessor {
     required SplitMode mode,
     required AspectRatioOption aspectRatio,
     required ClipPlan? plan,
+    required ClipPlanItem? planItem,
     required VideoMetadata sourceMeta,
     required String? overlayPngPath,
+    required Directory tempCacheDir,
     required double totalDuration,
     required void Function(double) onProgress,
   }) async {
-    final is4k = plan?.canvasSpec.resolution == CanvasResolution.ultraHd4k ||
+    final is4kPrimary = plan?.canvasSpec.resolution ==
+            CanvasResolution.ultraHd4k ||
         (plan != null &&
             (plan.canvasSpec.width > 1920 || plan.canvasSpec.height > 1920));
+    final primaryThreads = recommendedMobileThreads(
+      processorCount: Platform.numberOfProcessors,
+      isAndroid: Platform.isAndroid,
+      is4k: is4kPrimary,
+    );
 
-    // 1. Android Hardware MediaCodec Acceleration (when not stream copy, not software fallback, and not 4K)
-    // Note: Android MediaCodec hardware encoders commonly fail on vertical 4K (2160x3840) because
-    // mobile hardware encoders limit frame height to 2160. 4K routes directly to libx264 software encoder.
-    if (Platform.isAndroid && mode == SplitMode.precise && !is4k) {
-      try {
-        final hwArgs = _buildHardwareArguments(
-          inputPath: inputPath,
-          segment: segment,
-          outputPath: tempOutputPath,
-          aspectRatio: aspectRatio,
-          plan: plan,
-          sourceMeta: sourceMeta,
-          overlayPngPath: overlayPngPath,
-        );
-        final hwSuccess = await _executeSession(
-          hwArgs,
-          totalDuration,
-          onProgress,
-        );
-        if (hwSuccess) {
-          final tempFile = File(tempOutputPath);
-          if (tempFile.existsSync() && tempFile.lengthSync() > 1024) {
-            PerfTrace.instance.recordEncoder('h264_mediacodec');
-            return;
-          }
-          AppLogger.warning(
-            'Hardware encoder produced an empty or truncated file. Retrying with software encoder...',
-          );
-        }
-      } catch (e) {
-        AppLogger.warning('h264_mediacodec hardware encoding unavailable: $e');
-      }
-    }
-
-    if (_isCancelled) return;
-
-    // 2. Primary / Fast Software Transcode (libx264 ultrafast)
-    final primaryArgs = _buildFFmpegArguments(
+    // 1. Primary Software Transcode (libx264 veryfast matching Web Tester, mobile thread-capped)
+    final primaryArgs = SplitCommandBuilder.buildArguments(
       inputPath: inputPath,
       segment: segment,
       outputPath: tempOutputPath,
-      mode: mode,
       aspectRatio: aspectRatio,
       plan: plan,
       sourceMeta: sourceMeta,
       overlayPngPath: overlayPngPath,
-      isSoftwareFallback: false,
+      cpuThreads: primaryThreads,
     );
 
-    final success = await _executeSession(
+    final primaryOutcome = await _executeSessionDetailed(
       primaryArgs,
       totalDuration,
       onProgress,
     );
-    if (success) {
-      final tempFile = File(tempOutputPath);
-      if (tempFile.existsSync() && tempFile.lengthSync() > 1024) {
-        PerfTrace.instance.recordEncoder(
-          mode == SplitMode.fast ? 'copy' : 'libx264-ultrafast',
-        );
+    String? primaryVerifyReason;
+    if (primaryOutcome.success) {
+      final verify = await _verifyEncodedClipDetailed(
+        tempOutputPath,
+        segment.durationSeconds,
+      );
+      if (verify.isValid) {
+        PerfTrace.instance.recordEncoder('libx264-veryfast');
         return;
       }
+      primaryVerifyReason = verify.reason;
       AppLogger.warning(
-        'Primary software encoder produced an empty or truncated file. Retrying with baseline fallback...',
+        'Primary libx264 encoder produced an invalid clip (${segment.formattedName}): ${verify.reason}. Retrying with low-memory fallback...',
       );
     }
 
+    _safeDelete(tempOutputPath);
+
     if (_isCancelled) return;
 
-    // 3. Robust Software Baseline Compatibility Fallback (for low-end chipsets / API 28)
+    // 2. Low-Memory Compatibility Fallback (capped threads, ultrafast/main, step down 4K->1080p if needed)
     AppLogger.warning(
-      'Primary transcode failed on ${segment.formattedName}. Retrying with software H.264 baseline fallback...',
-    );
-    final fallbackArgs = _buildFFmpegArguments(
-      inputPath: inputPath,
-      segment: segment,
-      outputPath: tempOutputPath,
-      mode: SplitMode.precise,
-      aspectRatio: aspectRatio,
-      plan: plan,
-      sourceMeta: sourceMeta,
-      overlayPngPath: overlayPngPath,
-      isSoftwareFallback: true,
+      'Primary transcode failed on ${segment.formattedName} '
+      '(rc=${primaryOutcome.returnCode}, reason=${primaryOutcome.errorSummary ?? primaryVerifyReason}). '
+      'Retrying with low-memory compatibility fallback...',
     );
 
-    final fallbackSuccess = await _executeSession(
-      fallbackArgs,
-      totalDuration,
-      onProgress,
-    );
-    if (fallbackSuccess) {
-      PerfTrace.instance.recordEncoder('libx264-baseline');
-      return;
+    ClipPlan? fallbackPlan = plan;
+    String? fallbackOverlayPng = overlayPngPath;
+    String? tempFallbackOverlayPng;
+
+    if (is4kPrimary && fallbackPlan != null) {
+      fallbackPlan = fallbackPlan.copyWith(
+        canvasSpec: fallbackPlan.canvasSpec.copyWith(
+          resolution: CanvasResolution.standard1080p,
+        ),
+      );
+      if (overlayPngPath != null && planItem != null) {
+        tempFallbackOverlayPng = p.join(
+          tempCacheDir.path,
+          'overlay_fallback_${segment.index}_${DateTime.now().millisecondsSinceEpoch}.png',
+        );
+        _trackedTempFiles.add(tempFallbackOverlayPng);
+        await OverlayRenderer.renderToPngFile(
+          text: planItem.resolvedMessage ?? '',
+          secondaryText: planItem.resolvedSecondaryMessage,
+          secondaryPosition:
+              fallbackPlan.overlaySpec.position.oppositeVerticalPosition,
+          width: fallbackPlan.canvasSpec.width,
+          height: fallbackPlan.canvasSpec.height,
+          overlaySpec: fallbackPlan.overlaySpec,
+          outputPath: tempFallbackOverlayPng,
+        );
+        fallbackOverlayPng = tempFallbackOverlayPng;
+      }
     }
 
-    throw VideoProcessingException(
-      'FFmpeg failed to transcode clip: ${segment.formattedName}',
-    );
+    try {
+      final fallbackArgs = SplitCommandBuilder.buildArguments(
+        inputPath: inputPath,
+        segment: segment,
+        outputPath: tempOutputPath,
+        aspectRatio: aspectRatio,
+        plan: fallbackPlan,
+        sourceMeta: sourceMeta,
+        overlayPngPath: fallbackOverlayPng,
+        cpuThreads: math.min(primaryThreads, 2),
+        isSoftwareFallback: true,
+      );
+
+      final fallbackOutcome = await _executeSessionDetailed(
+        fallbackArgs,
+        totalDuration,
+        onProgress,
+      );
+      String? fallbackVerifyReason;
+      if (fallbackOutcome.success) {
+        final verify = await _verifyEncodedClipDetailed(
+          tempOutputPath,
+          segment.durationSeconds,
+        );
+        if (verify.isValid) {
+          PerfTrace.instance.recordEncoder('libx264-main-fallback');
+          return;
+        }
+        fallbackVerifyReason = verify.reason;
+      }
+
+      throw VideoProcessingException(
+        formatFailureMessage(
+          clipName: segment.formattedName,
+          primaryReturnCode: primaryOutcome.returnCode,
+          primaryTimedOut: primaryOutcome.timedOut,
+          primaryErrorSummary: primaryOutcome.errorSummary,
+          primaryVerifyReason: primaryVerifyReason,
+          fallbackReturnCode: fallbackOutcome.returnCode,
+          fallbackTimedOut: fallbackOutcome.timedOut,
+          fallbackErrorSummary: fallbackOutcome.errorSummary,
+          fallbackVerifyReason: fallbackVerifyReason,
+        ),
+        returnCode: fallbackOutcome.returnCode ?? primaryOutcome.returnCode,
+        executionLogs: fallbackOutcome.rawLogs ?? primaryOutcome.rawLogs,
+      );
+    } finally {
+      if (tempFallbackOverlayPng != null) {
+        _safeDelete(tempFallbackOverlayPng);
+      }
+    }
   }
 
   Future<bool> _executeSession(
@@ -956,22 +1199,102 @@ class FFmpegVideoProcessor implements VideoProcessor {
     void Function(double) onProgress, {
     Duration? timeout,
   }) async {
-    final completer = Completer<bool>();
-    final timeoutDuration = timeout ??
-        Duration(seconds: (totalDuration * 3 + 30).clamp(30.0, 300.0).toInt());
+    final outcome = await _executeSessionDetailed(
+      args,
+      totalDuration,
+      onProgress,
+      timeout: timeout,
+    );
+    return outcome.success;
+  }
+
+  Future<
+      ({
+        bool success,
+        int? returnCode,
+        bool timedOut,
+        String? errorSummary,
+        String? rawLogs,
+      })> _executeSessionDetailed(
+    List<String> args,
+    double totalDuration,
+    void Function(double) onProgress, {
+    Duration? timeout,
+  }) async {
+    final completer = Completer<
+        ({
+          bool success,
+          int? returnCode,
+          bool timedOut,
+          String? errorSummary,
+          String? rawLogs,
+        })>();
+    final idleTimeout = timeout ?? const Duration(seconds: 120);
+    final maxWallClock = Duration(
+      seconds: math.max(
+        idleTimeout.inSeconds,
+        (totalDuration * 12 + 120).clamp(180.0, 1800.0).toInt(),
+      ),
+    );
+    final startedAt = DateTime.now();
+    var lastProgressAt = startedAt;
+    var lastTimeMs = -1;
+    var lastFrameNumber = -1;
+    final recentLogs = <String>[];
 
     final session = await FFmpegKit.executeWithArgumentsAsync(
       args,
       (completedSession) async {
         final code = await completedSession.getReturnCode();
+        final isSuccess = ReturnCode.isSuccess(code);
+        String? fullLogs;
+        if (!isSuccess && !_isCancelled) {
+          try {
+            fullLogs = await completedSession.getAllLogsAsString();
+          } catch (_) {}
+          if ((fullLogs == null || fullLogs.trim().isEmpty) &&
+              recentLogs.isNotEmpty) {
+            fullLogs = recentLogs.join('\n');
+          }
+          if (fullLogs != null && fullLogs.trim().isNotEmpty) {
+            final snippet = fullLogs.length > 1500
+                ? fullLogs.substring(fullLogs.length - 1500)
+                : fullLogs;
+            AppLogger.error(
+              'FFmpeg session failure (rc=${code?.getValue()}):\n$snippet',
+            );
+          }
+        }
         if (!completer.isCompleted) {
-          completer.complete(ReturnCode.isSuccess(code));
+          completer.complete(
+            (
+              success: isSuccess,
+              returnCode: code?.getValue(),
+              timedOut: false,
+              errorSummary: isSuccess ? null : extractErrorSummary(fullLogs),
+              rawLogs: fullLogs,
+            ),
+          );
         }
       },
-      null,
+      (log) {
+        final msg = log.getMessage().trim();
+        if (msg.isNotEmpty) {
+          recentLogs.add(msg);
+          if (recentLogs.length > 60) {
+            recentLogs.removeAt(0);
+          }
+        }
+      },
       (statistics) {
+        final timeMs = statistics.getTime();
+        final frameNum = statistics.getVideoFrameNumber();
+        if (timeMs > lastTimeMs || frameNum > lastFrameNumber) {
+          lastTimeMs = timeMs;
+          lastFrameNumber = frameNum;
+          lastProgressAt = DateTime.now();
+        }
         if (totalDuration > 0) {
-          final timeMs = statistics.getTime();
           final progress = (timeMs / (totalDuration * 1000.0)).clamp(0.0, 1.0);
           onProgress(progress);
         }
@@ -981,319 +1304,41 @@ class FFmpegVideoProcessor implements VideoProcessor {
     _activeSessionId = session.getSessionId();
 
     Timer? watchdog;
-    watchdog = Timer(timeoutDuration, () async {
-      if (!completer.isCompleted) {
+    watchdog = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (completer.isCompleted) return;
+      final now = DateTime.now();
+      final idleDuration = now.difference(lastProgressAt);
+      final elapsed = now.difference(startedAt);
+      if (idleDuration >= idleTimeout || elapsed >= maxWallClock) {
         AppLogger.error(
-          'FFmpeg session timed out after ${timeoutDuration.inSeconds}s (duration: ${totalDuration}s). Aborting hung session $_activeSessionId...',
+          'FFmpeg session timed out (idle=${idleDuration.inSeconds}s, elapsed=${elapsed.inSeconds}s, duration=${totalDuration}s). Aborting hung session $_activeSessionId...',
         );
         try {
           await FFmpegKit.cancel(_activeSessionId);
         } catch (_) {}
-        completer.complete(false);
+        final bufferedLogs =
+            recentLogs.isNotEmpty ? recentLogs.join('\n') : null;
+        if (!completer.isCompleted) {
+          completer.complete(
+            (
+              success: false,
+              returnCode: null,
+              timedOut: true,
+              errorSummary: extractErrorSummary(bufferedLogs) ??
+                  'Timed out after ${idleDuration.inSeconds}s without frame progress',
+              rawLogs: bufferedLogs,
+            ),
+          );
+        }
       }
     });
 
     try {
-      final success = await completer.future;
-      return success;
+      return await completer.future;
     } finally {
       watchdog.cancel();
       _activeSessionId = null;
     }
-  }
-
-  List<String> _buildHardwareArguments({
-    required String inputPath,
-    required ClipSegment segment,
-    required String outputPath,
-    required AspectRatioOption aspectRatio,
-    required ClipPlan? plan,
-    required VideoMetadata sourceMeta,
-    required String? overlayPngPath,
-  }) {
-    final startStr = segment.startSeconds.toStringAsFixed(3);
-    final durationStr = segment.durationSeconds.toStringAsFixed(3);
-
-    final args = <String>[
-      '-y',
-      '-ss',
-      startStr,
-      '-i',
-      inputPath,
-      '-t',
-      durationStr,
-    ];
-
-    if (plan != null) {
-      final filterResult = FilterGraphBuilder.build(
-        sourceWidth: sourceMeta.width,
-        sourceHeight: sourceMeta.height,
-        canvasSpec: plan.canvasSpec,
-        backgroundSpec: plan.backgroundSpec,
-        cropToFill: plan.cropToFill,
-        rotationDegrees: sourceMeta.rotation,
-        sar: sourceMeta.sar,
-        verticalPosition: plan.verticalPosition,
-        verticalOffsetFraction: plan.verticalOffsetFraction,
-        overlayPngPath: overlayPngPath,
-        displayWholeClip: plan.overlaySpec.displayWholeClip,
-        displayDurationSeconds: plan.overlaySpec.displayDurationSeconds,
-      );
-
-      args.addAll(filterResult.additionalInputArgs);
-
-      if (filterResult.filterComplex != null) {
-        args.addAll(['-filter_complex', filterResult.filterComplex!]);
-        args.addAll(['-map', filterResult.outputVideoMap]);
-      } else if (filterResult.simpleFilter != null) {
-        args.addAll(['-vf', filterResult.simpleFilter!]);
-        args.addAll(['-map', filterResult.outputVideoMap]);
-      } else {
-        args.addAll(['-map', '0:v']);
-      }
-    } else {
-      switch (aspectRatio) {
-        case AspectRatioOption.cropVertical:
-          args.addAll([
-            '-vf',
-            "crop='if(gte(a,9/16),ih*9/16,iw)':'if(gte(a,9/16),ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            '-map',
-            '0:v',
-          ]);
-          break;
-        case AspectRatioOption.blurVertical:
-          args.addAll([
-            '-filter_complex',
-            '[0:v]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,boxblur=5:1,scale=1080:1920:flags=bicubic[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]',
-            '-map',
-            '[outv]',
-          ]);
-          break;
-        case AspectRatioOption.original:
-          args.addAll([
-            '-vf',
-            'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1',
-            '-map',
-            '0:v',
-          ]);
-          break;
-      }
-    }
-
-    final cpuThreads = Platform.numberOfProcessors.clamp(2, 8).toString();
-    args.addAll(['-threads', cpuThreads]);
-    args.addAll(['-map', '0:a:0?']);
-    args.addAll([
-      '-c:v',
-      'h264_mediacodec',
-      '-b:v',
-      '3500k',
-      '-maxrate',
-      '5000k',
-      '-bufsize',
-      '8000k',
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-ac',
-      '2',
-      '-ar',
-      '48000',
-      '-movflags',
-      '+faststart',
-      outputPath,
-    ]);
-
-    return args;
-  }
-
-  List<String> _buildFFmpegArguments({
-    required String inputPath,
-    required ClipSegment segment,
-    required String outputPath,
-    required SplitMode mode,
-    required AspectRatioOption aspectRatio,
-    required ClipPlan? plan,
-    required VideoMetadata sourceMeta,
-    required String? overlayPngPath,
-    required bool isSoftwareFallback,
-  }) {
-    final startStr = segment.startSeconds.toStringAsFixed(3);
-    final durationStr = segment.durationSeconds.toStringAsFixed(3);
-
-    // Fast mode: stream copy without re-encoding.
-    // ONLY valid when no canvas/filter plan is active — a plan means 9:16 scaling
-    // or background fill is required, which stream-copy physically cannot do.
-    final canUseFastCopy = mode == SplitMode.fast && plan == null;
-
-    if (canUseFastCopy) {
-      return [
-        '-y',
-        '-ss',
-        startStr,
-        '-i',
-        inputPath,
-        '-t',
-        durationStr,
-        '-c',
-        'copy',
-        '-map',
-        '0:v:0?',
-        '-map',
-        '0:a:0?',
-        '-avoid_negative_ts',
-        'make_zero',
-        outputPath,
-      ];
-    }
-
-    final args = <String>[
-      '-y',
-      '-ss',
-      startStr,
-      '-i',
-      inputPath,
-      '-t',
-      durationStr,
-    ];
-
-    if (plan != null) {
-      final filterResult = FilterGraphBuilder.build(
-        sourceWidth: sourceMeta.width,
-        sourceHeight: sourceMeta.height,
-        canvasSpec: plan.canvasSpec,
-        backgroundSpec: plan.backgroundSpec,
-        cropToFill: plan.cropToFill,
-        rotationDegrees: sourceMeta.rotation,
-        sar: sourceMeta.sar,
-        verticalPosition: plan.verticalPosition,
-        verticalOffsetFraction: plan.verticalOffsetFraction,
-        overlayPngPath: overlayPngPath,
-        displayWholeClip: plan.overlaySpec.displayWholeClip,
-        displayDurationSeconds: plan.overlaySpec.displayDurationSeconds,
-      );
-
-      args.addAll(filterResult.additionalInputArgs);
-
-      if (filterResult.filterComplex != null) {
-        args.addAll(['-filter_complex', filterResult.filterComplex!]);
-        args.addAll(['-map', filterResult.outputVideoMap]);
-      } else if (filterResult.simpleFilter != null) {
-        args.addAll(['-vf', filterResult.simpleFilter!]);
-        args.addAll(['-map', filterResult.outputVideoMap]);
-      } else {
-        args.addAll(['-map', '0:v']);
-      }
-    } else {
-      // Legacy fallback
-      switch (aspectRatio) {
-        case AspectRatioOption.cropVertical:
-          args.addAll([
-            '-vf',
-            "crop='if(gte(a,9/16),ih*9/16,iw)':'if(gte(a,9/16),ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            '-map',
-            '0:v',
-          ]);
-          break;
-        case AspectRatioOption.blurVertical:
-          args.addAll([
-            '-filter_complex',
-            '[0:v]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,boxblur=5:1,scale=1080:1920:flags=bicubic[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]',
-            '-map',
-            '[outv]',
-          ]);
-          break;
-        case AspectRatioOption.original:
-          args.addAll([
-            '-vf',
-            'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1',
-            '-map',
-            '0:v',
-          ]);
-          break;
-      }
-    }
-
-    // Map single primary audio track gracefully (-map 0:a:0? so videos without audio don't fail and multi-track audio doesn't break mobile apps)
-    args.addAll(['-map', '0:a:0?']);
-
-    final cpuThreads = Platform.numberOfProcessors.clamp(2, 8).toString();
-
-    if (isSoftwareFallback) {
-      args.addAll([
-        '-threads',
-        cpuThreads,
-        '-c:v',
-        'libx264',
-        '-profile:v',
-        'baseline',
-        '-level',
-        '3.1',
-        '-preset',
-        'ultrafast',
-        '-g',
-        '48',
-        '-keyint_min',
-        '24',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
-        '-ac',
-        '2',
-        '-ar',
-        '48000',
-        '-pix_fmt',
-        'yuv420p',
-        '-movflags',
-        '+faststart',
-        outputPath,
-      ]);
-    } else {
-      final is4k = plan?.canvasSpec.resolution == CanvasResolution.ultraHd4k ||
-          (plan != null &&
-              (plan.canvasSpec.width > 1920 || plan.canvasSpec.height > 1920));
-      final h264Level = is4k ? '5.1' : '4.1';
-      final crfVal = is4k ? '18' : '22';
-      final audioBitrate = is4k ? '320k' : '192k';
-
-      args.addAll([
-        '-threads',
-        cpuThreads,
-        '-c:v',
-        'libx264',
-        '-profile:v',
-        'high',
-        '-level',
-        h264Level,
-        '-preset',
-        'veryfast',
-        '-crf',
-        crfVal,
-        '-g',
-        '48',
-        '-keyint_min',
-        '24',
-        '-c:a',
-        'aac',
-        '-b:a',
-        audioBitrate,
-        '-ac',
-        '2',
-        '-ar',
-        '48000',
-        '-pix_fmt',
-        'yuv420p',
-        '-movflags',
-        '+faststart',
-        outputPath,
-      ]);
-    }
-
-    return args;
   }
 
   @override
@@ -1311,40 +1356,31 @@ class FFmpegVideoProcessor implements VideoProcessor {
       onListen: () async {
         final totalClips = plan.items.length;
         final outputPaths = <String>[];
-        String resolvedInputPath = inputPath;
         String? tempStreamedInput;
+        var activeClipIndex = 0;
+        var activeClipName = '';
 
         try {
-          final freeBytes = await StorageBridge.getFreeDiskSpace();
-          const minRequiredBytes = 250 * 1024 * 1024;
-          if (freeBytes < minRequiredBytes) {
-            throw const StorageAccessException(
-              'Insufficient storage space. At least 250MB free space required.',
-              path: 'device_storage',
-            );
-          }
+          final prep = await _prepareTempSpaceAndInput(
+            inputPath: inputPath,
+            streamPrefix: 'source_custom_split',
+          );
+          final tempCacheDir = prep.tempCacheDir;
+          final resolvedInputPath = prep.resolvedInputPath;
+          tempStreamedInput = prep.newlyStreamedInputPath;
 
-          if (inputPath.startsWith('content://')) {
-            final tempDir = await getTemporaryDirectory();
-            tempStreamedInput = p.join(
-              tempDir.path,
-              'source_custom_split_${DateTime.now().millisecondsSinceEpoch}.mp4',
-            );
-            _trackedTempFiles.add(tempStreamedInput);
-            resolvedInputPath = await StorageBridge.copyContentUriToTempFile(
-              contentUri: inputPath,
-              tempDestPath: tempStreamedInput,
-            );
-          }
-
+          final customFolderName =
+              FolderLayoutResolver.sanitizeFolderName(plan.baseName);
           final activeWriter = clipWriter ??
               await ClipWriterFactory.resolveWriter(
                 preferredSafUri: outputDirectoryPath.startsWith('content://')
                     ? outputDirectoryPath
                     : null,
+                subfolderName: customFolderName,
+                customRelativePath: outputDirectoryPath.startsWith('Movies/')
+                    ? '$outputDirectoryPath/$customFolderName'
+                    : 'Movies/StoryFeed/$customFolderName',
               );
-
-          final tempCacheDir = await getTemporaryDirectory();
 
           controller.add(
             ProcessingProgress(
@@ -1363,6 +1399,8 @@ class FFmpegVideoProcessor implements VideoProcessor {
 
             final item = plan.items[i];
             final clipName = item.displayName;
+            activeClipIndex = i + 1;
+            activeClipName = clipName;
             final tempClipPath = p.join(
               tempCacheDir.path,
               'custom_${i + 1}_${DateTime.now().millisecondsSinceEpoch}.mp4',
@@ -1381,6 +1419,11 @@ class FFmpegVideoProcessor implements VideoProcessor {
               ),
             );
 
+            final threads = recommendedMobileThreads(
+              processorCount: Platform.numberOfProcessors,
+              isAndroid: Platform.isAndroid,
+              is4k: false,
+            );
             final args = <String>[
               '-y',
               '-ss',
@@ -1395,6 +1438,8 @@ class FFmpegVideoProcessor implements VideoProcessor {
               args.addAll(['-c', 'copy', '-avoid_negative_ts', 'make_zero']);
             } else {
               args.addAll([
+                '-threads',
+                threads.toString(),
                 '-c:v',
                 'libx264',
                 '-preset',
@@ -1413,32 +1458,46 @@ class FFmpegVideoProcessor implements VideoProcessor {
             }
             args.add(tempClipPath);
 
-            final success = await _executeSession(args, item.durationSeconds, (
-              clipProg,
-            ) {
-              if (!_isCancelled && !controller.isClosed) {
-                controller.add(
-                  ProcessingProgress(
-                    status: ProcessingStatus.processing,
-                    currentClipIndex: i + 1,
-                    totalClips: totalClips,
-                    currentClipName: clipName,
-                    currentClipProgress: clipProg,
-                    overallProgress: (i + clipProg) / totalClips,
-                    outputPaths: List.unmodifiable(outputPaths),
-                  ),
-                );
-              }
-            });
+            final outcome = await _executeSessionDetailed(
+              args,
+              item.durationSeconds,
+              (clipProg) {
+                if (!_isCancelled && !controller.isClosed) {
+                  controller.add(
+                    ProcessingProgress(
+                      status: ProcessingStatus.processing,
+                      currentClipIndex: i + 1,
+                      totalClips: totalClips,
+                      currentClipName: clipName,
+                      currentClipProgress: clipProg,
+                      overallProgress: (i + clipProg) / totalClips,
+                      outputPaths: List.unmodifiable(outputPaths),
+                    ),
+                  );
+                }
+              },
+            );
 
             if (_isCancelled) {
               _emitCancelled(controller, i + 1, totalClips, outputPaths);
               return;
             }
 
-            if (!success) {
+            if (!outcome.success) {
               throw VideoProcessingException(
-                'FFmpeg failed to split clip: $clipName',
+                formatFailureMessage(
+                  clipName: clipName,
+                  primaryReturnCode: outcome.returnCode,
+                  primaryTimedOut: outcome.timedOut,
+                  primaryErrorSummary: outcome.errorSummary,
+                  primaryVerifyReason: null,
+                  fallbackReturnCode: null,
+                  fallbackTimedOut: false,
+                  fallbackErrorSummary: null,
+                  fallbackVerifyReason: null,
+                ),
+                returnCode: outcome.returnCode,
+                executionLogs: outcome.rawLogs,
               );
             }
 
@@ -1478,8 +1537,12 @@ class FFmpegVideoProcessor implements VideoProcessor {
             controller.add(
               ProcessingProgress(
                 status: ProcessingStatus.error,
-                currentClipIndex: outputPaths.length + 1,
+                currentClipIndex: activeClipIndex > 0
+                    ? activeClipIndex
+                    : outputPaths.length + 1,
                 totalClips: totalClips,
+                currentClipName: activeClipName,
+                stageLabel: 'Failed',
                 errorMessage: e.toString(),
                 outputPaths: List.unmodifiable(outputPaths),
               ),
@@ -2619,6 +2682,19 @@ class FFmpegVideoProcessor implements VideoProcessor {
       _safeDelete(path);
     }
     _trackedTempFiles.clear();
+  }
+
+  @override
+  Future<String?> prepareShortsSafeClip(String inputPath) async {
+    final meta = await getMetadata(inputPath);
+    return ShortsSafeTrimHelper.prepareIfNeeded(
+      inputPath: inputPath,
+      nominalDurationSeconds: meta.duration.inMilliseconds / 1000.0,
+      resolveLocalInput: (src) => _resolveLocalMediaPath(
+        sourcePath: src,
+        tempPrefix: 'shorts_trim_in',
+      ),
+    );
   }
 
   @override

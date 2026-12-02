@@ -1190,6 +1190,9 @@
           <button type="button" class="m3-filled-button" id="btnToStep2" disabled>
             Proceed to Trim ➔
           </button>
+          <button type="button" class="m3-outlined-button" id="btnOpenYtFromHome" style="margin-top: 8px; border-color: rgba(239,68,68,0.45); color: #FCA5A5;">
+            📺 Schedule Existing Folder / Videos on YouTube
+          </button>
         </div>
 
         <!-- ==================================================================
@@ -1304,11 +1307,19 @@
               <div class="m3-choice-chip" data-dur="15">15s (Shorts)</div>
               <div class="m3-choice-chip" data-dur="30">30s (Reels)</div>
               <div class="m3-choice-chip" data-dur="60">60s (Standard)</div>
-              <div class="m3-choice-chip" data-dur="180">3 min (180s)</div>
+              <div class="m3-choice-chip" data-dur="180">3 min (179s safe)</div>
               <div class="m3-choice-chip" data-dur="custom">Custom...</div>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 6px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 8px 10px; margin-top: 10px; font-size: 11px; color: #FCD34D;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 7px 10px; margin-top: 8px;">
+              <div>
+                <div style="font-size: 11px; font-weight: 700; color: #93C5FD;">Shorts Safety Margin (under 180.0s)</div>
+                <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant);">Prevents MP4/AAC padding from making YouTube show 3:01 as regular Video</div>
+              </div>
+              <input type="number" id="shortsMarginInput" min="0.5" max="5.0" step="0.5" value="1.0" style="width: 62px; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px; border-radius: 8px; font-weight: 700; text-align: center; font-size: 12px;">
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 6px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 11px; color: #FCD34D;">
               <span>💡</span>
               <div><b>Uploading 3-minute Shorts to YouTube:</b> In the YouTube mobile app, tap <b>[+]</b> then select <b>"Upload a video"</b> (NOT the in-app "Create a Short" camera) so YouTube accepts your 3-minute video without duration errors.</div>
             </div>
@@ -1440,11 +1451,36 @@
                 <div style="font-size: 10px; color: var(--md-sys-color-on-surface-variant); margin-top: 3px;">Tokens: {n}, {total}, {name}</div>
               </div>
 
-              <!-- Toggle 1: Parts 1 to Second-Last Message ("To Be Continued...") -->
+              <!-- Toggle 1: Start / First Part Message (Part 1) -->
               <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
-                <div class="m3-switch-tile" style="padding: 0; margin: 0; border: none;">
+                <div class="m3-switch-tile section-msg-toggle-row" data-target-switch="enableFirstPartMsgSwitch" style="padding: 0; margin: 0; border: none; cursor: pointer;">
                   <div class="switch-info-col">
-                    <div class="switch-title" style="font-size: 11.5px;">Parts 1 ➔ Second-Last Message</div>
+                    <div class="switch-title" style="font-size: 11.5px;">Start / First Part Message (Part 1)</div>
+                    <div class="switch-desc" style="font-size: 10px;">Turn ON to customize Part 1 opening hook; turn OFF to follow middle parts.</div>
+                  </div>
+                  <label class="m3-switch">
+                    <input type="checkbox" id="enableFirstPartMsgSwitch">
+                    <span class="m3-switch-track"></span>
+                  </label>
+                </div>
+                <div id="firstPartMsgBody" style="display: none; margin-top: 8px;">
+                  <div style="display: flex; gap: 6px; align-items: center;">
+                    <input type="text" id="firstPartMessageInput" value="Watch Till The End!" placeholder="e.g. Watch Till The End! (shown on Part 1)" style="flex: 1; min-width: 0; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
+                    <button type="button" id="clearFirstPartMsgBtn" title="Clear start part message" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); padding: 7px 10px; border-radius: 8px; font-size: 11px; cursor: pointer;">✕</button>
+                  </div>
+                  <div class="choice-chips-wrap" id="firstPartQuickChips" style="margin-top: 6px;">
+                    <div class="m3-choice-chip selected" data-msg="Watch Till The End!">Watch Till The End!</div>
+                    <div class="m3-choice-chip" data-msg="Part {n}/{total} • Must Watch!">Part {n}/{total} • Must Watch!</div>
+                    <div class="m3-choice-chip" data-msg="Story Begins Here!">Story Begins Here!</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Toggle 2: Middle Parts Message ("To Be Continued...") -->
+              <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
+                <div class="m3-switch-tile section-msg-toggle-row" data-target-switch="enableMidPartsMsgSwitch" style="padding: 0; margin: 0; border: none; cursor: pointer;">
+                  <div class="switch-info-col">
+                    <div class="switch-title" id="midPartsSwitchTitle" style="font-size: 11.5px;">Parts 1 ➔ Second-Last Message</div>
                     <div class="switch-desc" style="font-size: 10px;">Turn ON to add e.g. "To Be Continued..."; turn OFF to skip.</div>
                   </div>
                   <label class="m3-switch">
@@ -1465,9 +1501,9 @@
                 </div>
               </div>
 
-              <!-- Toggle 2: Last Part Message ("The End") -->
+              <!-- Toggle 3: Final / Last Part Message ("The End") -->
               <div style="margin-bottom: 10px; padding: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--md-sys-color-outline-variant);">
-                <div class="m3-switch-tile" style="padding: 0; margin: 0; border: none;">
+                <div class="m3-switch-tile section-msg-toggle-row" data-target-switch="enableLastPartMsgSwitch" style="padding: 0; margin: 0; border: none; cursor: pointer;">
                   <div class="switch-info-col">
                     <div class="switch-title" style="font-size: 11.5px;">Final / Last Part Message</div>
                     <div class="switch-desc" style="font-size: 10px;">Turn ON to add "The End" on final split; turn OFF to skip.</div>
@@ -1594,7 +1630,8 @@
           <div class="m3-card">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
               <div class="m3-card-header" style="margin-bottom: 0;">Planned Video Parts</div>
-              <div style="display: flex; align-items: center; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button" id="editFirstPartMsgBtn" style="background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.38); color: #93C5FD; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">✏️ Start Clip Msg</button>
                 <button type="button" id="editLastPartMsgBtn" style="background: rgba(255, 84, 73, 0.14); border: 1px solid rgba(255, 84, 73, 0.35); color: var(--md-sys-color-primary); font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer;">✏️ End Clip Msg</button>
                 <button type="button" id="toggleSelectAllBtn" style="background: none; border: none; color: var(--md-sys-color-primary); font-size: 11px; font-weight: 700; cursor: pointer;">Deselect All</button>
               </div>
@@ -1729,6 +1766,28 @@
              STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
              ================================================================== -->
         <div class="screen-view" id="viewStep7">
+          <!-- Saved Folders & Multi-Video Loader Card -->
+          <div class="m3-card">
+            <div class="m3-card-title">📂 Load Split Folder or Pick Local Videos</div>
+            <div style="font-size: 10.5px; color: var(--md-sys-color-on-surface-variant); margin-bottom: 8px;">
+              Schedule any saved split folder in outputs/ or pick multiple local videos directly.
+            </div>
+            <div style="display: flex; gap: 6px; margin-bottom: 6px;">
+              <select id="ytFolderSelect" style="flex: 1; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
+                <option value="">-- Select Output Folder --</option>
+              </select>
+              <button type="button" class="m3-outlined-button" id="ytRefreshFoldersBtn" style="width: auto; padding: 6px 10px; font-size: 11px;">🔄</button>
+              <button type="button" class="m3-tonal-button" id="ytLoadFolderBtn" style="width: auto; padding: 6px 10px; font-size: 11px;">Load Folder</button>
+            </div>
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <button type="button" class="m3-outlined-button" id="ytPickLocalFolderBtn" style="flex: 1; padding: 7px 8px; font-size: 11px;">📁 Pick Local Folder</button>
+              <button type="button" class="m3-outlined-button" id="ytPickLocalVideosBtn" style="flex: 1; padding: 7px 8px; font-size: 11px;">🎬 Pick Local Video(s)</button>
+              <input type="file" id="ytLocalFolderInput" webkitdirectory directory multiple style="display: none;">
+              <input type="file" id="ytLocalVideosInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" multiple style="display: none;">
+            </div>
+            <div id="ytLoadedFolderNote" style="display: none; font-size: 10px; color: #86EFAC; margin-top: 6px;"></div>
+          </div>
+
           <!-- YouTube Channel Account Card (OAuth) -->
           <div class="m3-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
@@ -1779,7 +1838,14 @@
                 </div>
               </div>
               <div id="ytAiKeyWrap">
-                <input type="password" id="ytGeminiKeyInput" placeholder="AI API Key (any Gemini/OpenAI/Groq account — or blank for Offline SEO)" style="width: 100%; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+                <div style="display: flex; gap: 6px; align-items: stretch;">
+                  <input type="text" id="ytGeminiKeyInput" placeholder="Paste 1 or more keys (comma/newline separated for Gemini failover)" style="flex: 1; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11px;">
+                  <button type="button" class="m3-tonal-button" id="ytAddGeminiKeyBtn" style="width: auto; padding: 6px 10px; font-size: 11px;">➕ Add</button>
+                </div>
+                <div id="ytGeminiKeyPoolWrap" style="display: none; margin-top: 6px;"></div>
+                <div id="ytGeminiResetWrap" style="display: none; margin-top: 4px;">
+                  <button type="button" class="m3-outlined-button" id="ytResetGeminiKeysBtn" style="width: auto; padding: 4px 10px; font-size: 10.5px;">🔄 Reset Exhausted/Expired Key States</button>
+                </div>
               </div>
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;" id="ytAiEndpointRow">
                 <div>
@@ -1802,8 +1868,8 @@
           <!-- AI Series Context, Format, Language & Full YouTube Studio Settings -->
           <div class="m3-card">
             <div class="m3-card-title">✨ AI Reach SEO &amp; YouTube Studio Defaults</div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-              <input type="text" id="ytSeriesTitleInput" placeholder="Series / Video Title" style="grid-column: span 2; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 12px;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+              <input type="text" id="ytSeriesTitleInput" placeholder="Optional Safe Story Topic / Mood (NO movie or show names)" style="grid-column: span 2; background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 12px;">
               <input type="text" id="ytNicheInput" value="Entertainment" placeholder="Niche (e.g. Action, Tutorial)" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;">
               <select id="ytDefaultCategorySelect" style="background: var(--md-sys-color-surface-container-highest); border: 1px solid var(--md-sys-color-outline-variant); color: white; padding: 6px 8px; border-radius: 8px; font-size: 11px;">
                 <option value="24">24 - Entertainment</option>
@@ -1821,6 +1887,16 @@
                 <option value="15">15 - Pets &amp; Animals</option>
                 <option value="19">19 - Travel &amp; Events</option>
               </select>
+            </div>
+            <div class="m3-switch-tile" style="padding: 4px 0; margin: 0 0 8px 0; border: none;">
+              <div class="switch-info-col">
+                <div class="switch-title" style="font-size: 11px;">🚫 Block Movie &amp; Show Names (Copyright Safe)</div>
+                <div class="switch-desc" style="font-size: 9.5px;">Excludes film, series, actor &amp; source filenames from AI, titles, descriptions, tags &amp; playlists</div>
+              </div>
+              <label class="m3-switch">
+                <input type="checkbox" id="ytExcludeMovieNamesSwitch" checked>
+                <span class="m3-switch-track"></span>
+              </label>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
@@ -2000,15 +2076,22 @@
               </div>
             </details>
 
-            <div style="display: flex; gap: 6px;">
-              <button type="button" class="m3-filled-button" id="ytGenerateAllBtn" style="flex: 1; padding: 8px; font-size: 11.5px;">✨ Generate AI SEO (All)</button>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="m3-filled-button" id="ytGenerateAllBtn" style="flex: 1; min-width: 150px; padding: 8px; font-size: 11.5px;">✨ Generate AI SEO (All)</button>
+              <button type="button" class="m3-outlined-button" id="ytRegenAllForceBtn" title="Force fresh AI regeneration even for already-cached clips" style="width: auto; padding: 8px 10px; font-size: 11px;">🔄 Regen AI</button>
               <button type="button" class="m3-outlined-button" id="ytRecalcScheduleBtn" style="width: auto; padding: 8px 10px; font-size: 11.5px;">🕒 Apply Schedule</button>
             </div>
           </div>
 
           <!-- Upload Progress Strip -->
           <div class="m3-card" id="ytPublishProgressCard" style="display: none; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.4);">
-            <div id="ytPublishProgressTitle" style="font-size: 12px; font-weight: 700; color: #93C5FD;">Uploading Clip 1...</div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <div id="ytPublishProgressTitle" style="font-size: 12px; font-weight: 700; color: #93C5FD;">Uploading Clip 1...</div>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <button type="button" id="ytPausePublishBtn" style="background: rgba(245, 158, 11, 0.2); border: 1px solid rgba(245, 158, 11, 0.5); color: #FCD34D; font-size: 10.5px; font-weight: 700; padding: 4px 10px; border-radius: 8px; cursor: pointer;">⏸ Pause</button>
+                <button type="button" id="ytResumePublishBtn" style="display: none; background: rgba(34, 197, 94, 0.22); border: 1px solid rgba(34, 197, 94, 0.55); color: #86EFAC; font-size: 10.5px; font-weight: 700; padding: 4px 10px; border-radius: 8px; cursor: pointer;">▶ Resume</button>
+              </div>
+            </div>
             <div style="height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); margin: 6px 0; overflow: hidden;">
               <div id="ytPublishProgressBar" style="height: 100%; width: 0%; background: var(--md-sys-color-primary); transition: width 0.2s;"></div>
             </div>
@@ -2022,9 +2105,14 @@
           </div>
           <div id="ytQueueListWrap" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;"></div>
 
-          <button type="button" class="m3-filled-button" id="ytStartPublishBtn" style="background: linear-gradient(135deg, #FF0033, #DC2626);">
-            🚀 Upload &amp; Schedule Selected One-by-One
-          </button>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="m3-filled-button" id="ytStartPublishBtn" style="flex: 1; background: linear-gradient(135deg, #FF0033, #DC2626);">
+              🚀 Upload &amp; Schedule Selected One-by-One
+            </button>
+            <button type="button" class="m3-filled-button" id="ytResumeQueueBottomBtn" style="display: none; width: auto; padding: 12px 16px; background: linear-gradient(135deg, #16A34A, #15803D);">
+              ▶ Resume
+            </button>
+          </div>
         </div>
 
       </div>
@@ -2398,6 +2486,7 @@
     let existingDiskClipsMap = {}; // partIndex -> saved clip metadata on disk
     let resumedFromExisting = false;
     let lastFailedPartIndex = null;
+    let firstPartMsgEnabled = false;
     let midPartsMsgEnabled = false;
     let lastPartMsgEnabled = false;
     let customMsgCombineMode = 'together'; // 'together' | 'replace'
@@ -3057,6 +3146,7 @@
       const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
       const ov = partOverlayOverrides[partIdx] || { visibility: 'default', customMessage: '' };
       const customMsg = (ov.customMessage || '').trim();
+      const firstMsg = firstPartMsgEnabled ? (document.getElementById('firstPartMessageInput')?.value || '').trim() : '';
       const midMsg = midPartsMsgEnabled ? (document.getElementById('midPartsMessageInput').value || '').trim() : '';
       const lastMsg = lastPartMsgEnabled ? (document.getElementById('lastPartMessageInput').value || '').trim() : '';
 
@@ -3092,10 +3182,12 @@
         (overlayMode === 'auto' && totalParts > 1);
       const partLabelTpl = shouldShowPartLabel ? tpl : null;
 
-      // 3. Step 3 Mid-Parts (1 .. total - 1) & Final/Last Part optional messages
+      // 3. Step 3 End (Final), Start (Part 1), and Middle (2..total-1) optional messages
       let sectionMsg = null;
       if (partIdx === totalParts && lastMsg.length > 0) {
         sectionMsg = lastMsg;
+      } else if (partIdx === 1 && firstMsg.length > 0) {
+        sectionMsg = firstMsg;
       } else if (partIdx < totalParts && totalParts >= 2 && midMsg.length > 0) {
         sectionMsg = midMsg;
       }
@@ -3156,6 +3248,7 @@
           trimStartSec,
           trimEndSec,
           selectedPresetDur,
+          shortsMargin: parseFloat(document.getElementById('shortsMarginInput')?.value || '1.0') || 1.0,
           selectedCanvasRatio,
           selectedResolution,
           isCropToFill,
@@ -3167,6 +3260,8 @@
           overlayPosition,
           overlayTemplate: document.getElementById('overlayTemplateInput').value,
           selectedFontSize,
+          firstPartMsgEnabled,
+          firstPartMessage: document.getElementById('firstPartMessageInput')?.value || '',
           midPartsMsgEnabled,
           midPartsMessage: document.getElementById('midPartsMessageInput').value,
           lastPartMsgEnabled,
@@ -3204,6 +3299,7 @@
       overlayMode = saved.overlayMode || 'auto';
       overlayPosition = saved.overlayPosition || 'top_center';
       selectedFontSize = Number(saved.selectedFontSize ?? 52);
+      firstPartMsgEnabled = Boolean(saved.firstPartMsgEnabled);
       midPartsMsgEnabled = Boolean(saved.midPartsMsgEnabled);
       lastPartMsgEnabled = Boolean(saved.lastPartMsgEnabled);
       customMsgCombineMode = saved.customMsgCombineMode || 'together';
@@ -3217,10 +3313,13 @@
       if (saved.customBaseName != null) {
         document.getElementById('customBaseNameInput').value = saved.customBaseName;
       }
+      if (saved.shortsMargin != null && document.getElementById('shortsMarginInput')) {
+        document.getElementById('shortsMarginInput').value = String(saved.shortsMargin);
+      }
       document.getElementById('mergeRemainderToggle').checked = saved.mergeRemainder !== false;
 
       // Sync Step 3 chips and switches visually
-      document.querySelectorAll('#splitDurationChips .m3-choice-chip').forEach(c => {
+      document.querySelectorAll('#presetChipsWrap .m3-choice-chip').forEach(c => {
         c.classList.toggle('selected', parseInt(c.getAttribute('data-dur')) === selectedPresetDur);
       });
       document.querySelectorAll('#canvasRatioChips .m3-choice-chip').forEach(c => {
@@ -3251,6 +3350,10 @@
         c.classList.toggle('selected', parseInt(c.getAttribute('data-size')) === selectedFontSize);
       });
 
+      document.getElementById('enableFirstPartMsgSwitch').checked = firstPartMsgEnabled;
+      document.getElementById('firstPartMsgBody').style.display = firstPartMsgEnabled ? 'block' : 'none';
+      if (saved.firstPartMessage != null) document.getElementById('firstPartMessageInput').value = saved.firstPartMessage;
+
       document.getElementById('enableMidPartsMsgSwitch').checked = midPartsMsgEnabled;
       document.getElementById('midPartsMsgBody').style.display = midPartsMsgEnabled ? 'block' : 'none';
       if (saved.midPartsMessage != null) document.getElementById('midPartsMessageInput').value = saved.midPartsMessage;
@@ -3259,6 +3362,7 @@
       document.getElementById('lastPartMsgBody').style.display = lastPartMsgEnabled ? 'block' : 'none';
       if (saved.lastPartMessage != null) document.getElementById('lastPartMessageInput').value = saved.lastPartMessage;
 
+      syncMidPartsLabelText();
       document.querySelectorAll('#customMsgCombineSegmented .m3-segment-item').forEach(s => {
         s.classList.toggle('selected', s.getAttribute('data-combine') === customMsgCombineMode);
       });
@@ -3380,13 +3484,28 @@
       saveSessionCheckpoint();
     });
 
-    // Step 3: Explicit Add/Deny Switches & Quick Chips for Parts 1->Second-Last & Last Part
+    // Step 3: Explicit Add/Deny Switches & Quick Chips for Start (Part 1), Middle (2->Second-Last) & Final Part
+    const firstPartSwitchEl = document.getElementById('enableFirstPartMsgSwitch');
+    const firstPartInputEl = document.getElementById('firstPartMessageInput');
     const midPartsSwitchEl = document.getElementById('enableMidPartsMsgSwitch');
     const midPartsInputEl = document.getElementById('midPartsMessageInput');
     const lastPartSwitchEl = document.getElementById('enableLastPartMsgSwitch');
     const lastPartInputEl = document.getElementById('lastPartMessageInput');
 
+    function syncMidPartsLabelText() {
+      const titleEl = document.getElementById('midPartsSwitchTitle');
+      if (titleEl) {
+        titleEl.textContent = firstPartMsgEnabled
+          ? 'Middle Parts (2 ➔ Second-Last)'
+          : 'Parts 1 ➔ Second-Last Message';
+      }
+    }
+
     function syncSectionQuickChipsHighlight() {
+      const firstVal = firstPartInputEl.value.trim();
+      document.querySelectorAll('#firstPartQuickChips .m3-choice-chip').forEach(c => {
+        c.classList.toggle('selected', c.getAttribute('data-msg') === firstVal);
+      });
       const midVal = midPartsInputEl.value.trim();
       document.querySelectorAll('#midPartsQuickChips .m3-choice-chip').forEach(c => {
         c.classList.toggle('selected', c.getAttribute('data-msg') === midVal);
@@ -3397,6 +3516,32 @@
       });
     }
 
+    // Make the full toggle header row clickable (not just the tiny switch pill)
+    document.querySelectorAll('.section-msg-toggle-row').forEach(row => {
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('.m3-switch')) return;
+        const targetId = row.getAttribute('data-target-switch');
+        const sw = targetId ? document.getElementById(targetId) : null;
+        if (sw) {
+          sw.checked = !sw.checked;
+          sw.dispatchEvent(new Event('change'));
+        }
+      });
+    });
+
+    firstPartSwitchEl.addEventListener('change', () => {
+      firstPartMsgEnabled = firstPartSwitchEl.checked;
+      document.getElementById('firstPartMsgBody').style.display = firstPartMsgEnabled ? 'block' : 'none';
+      if (firstPartMsgEnabled && !firstPartInputEl.value.trim()) {
+        firstPartInputEl.value = 'Watch Till The End!';
+      }
+      syncMidPartsLabelText();
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+      log(`Start / First Part Message (Part 1): ${firstPartMsgEnabled ? 'ENABLED (' + firstPartInputEl.value.trim() + ')' : 'DISABLED (Follows middle parts)'}`, 'info');
+    });
+
     midPartsSwitchEl.addEventListener('change', () => {
       midPartsMsgEnabled = midPartsSwitchEl.checked;
       document.getElementById('midPartsMsgBody').style.display = midPartsMsgEnabled ? 'block' : 'none';
@@ -3406,7 +3551,7 @@
       syncSectionQuickChipsHighlight();
       updateBadgePreview();
       saveSessionCheckpoint();
-      log(`Parts 1 -> Second-Last Message: ${midPartsMsgEnabled ? 'ENABLED (' + midPartsInputEl.value.trim() + ')' : 'DISABLED (Skipped)'}`, 'info');
+      log(`Middle Parts Message: ${midPartsMsgEnabled ? 'ENABLED (' + midPartsInputEl.value.trim() + ')' : 'DISABLED (Skipped)'}`, 'info');
     });
 
     lastPartSwitchEl.addEventListener('change', () => {
@@ -3421,16 +3566,47 @@
       log(`Final / Last Part Message: ${lastPartMsgEnabled ? 'ENABLED (' + lastPartInputEl.value.trim() + ')' : 'DISABLED (Skipped)'}`, 'info');
     });
 
+    firstPartInputEl.addEventListener('input', () => {
+      if (!firstPartMsgEnabled && firstPartInputEl.value.trim()) {
+        firstPartMsgEnabled = true;
+        firstPartSwitchEl.checked = true;
+        syncMidPartsLabelText();
+      }
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+    });
+
     midPartsInputEl.addEventListener('input', () => {
+      if (!midPartsMsgEnabled && midPartsInputEl.value.trim()) {
+        midPartsMsgEnabled = true;
+        midPartsSwitchEl.checked = true;
+      }
       syncSectionQuickChipsHighlight();
       updateBadgePreview();
       saveSessionCheckpoint();
     });
 
     lastPartInputEl.addEventListener('input', () => {
+      if (!lastPartMsgEnabled && lastPartInputEl.value.trim()) {
+        lastPartMsgEnabled = true;
+        lastPartSwitchEl.checked = true;
+      }
       syncSectionQuickChipsHighlight();
       updateBadgePreview();
       saveSessionCheckpoint();
+    });
+
+    document.getElementById('clearFirstPartMsgBtn').addEventListener('click', () => {
+      firstPartInputEl.value = '';
+      firstPartSwitchEl.checked = false;
+      firstPartMsgEnabled = false;
+      document.getElementById('firstPartMsgBody').style.display = 'none';
+      syncMidPartsLabelText();
+      syncSectionQuickChipsHighlight();
+      updateBadgePreview();
+      saveSessionCheckpoint();
+      log('Cleared Start / First Part custom message.', 'info');
     });
 
     document.getElementById('clearMidPartsMsgBtn').addEventListener('click', () => {
@@ -3441,7 +3617,7 @@
       syncSectionQuickChipsHighlight();
       updateBadgePreview();
       saveSessionCheckpoint();
-      log('Denied / removed Parts 1 -> Second-Last message.', 'info');
+      log('Denied / removed Middle Parts message.', 'info');
     });
 
     document.getElementById('clearLastPartMsgBtn').addEventListener('click', () => {
@@ -3455,9 +3631,25 @@
       log('Denied / removed Final / Last Part message.', 'info');
     });
 
+    document.querySelectorAll('#firstPartQuickChips .m3-choice-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        firstPartInputEl.value = chip.getAttribute('data-msg') || '';
+        firstPartMsgEnabled = true;
+        firstPartSwitchEl.checked = true;
+        document.getElementById('firstPartMsgBody').style.display = 'block';
+        syncMidPartsLabelText();
+        syncSectionQuickChipsHighlight();
+        updateBadgePreview();
+        saveSessionCheckpoint();
+      });
+    });
+
     document.querySelectorAll('#midPartsQuickChips .m3-choice-chip').forEach(chip => {
       chip.addEventListener('click', () => {
         midPartsInputEl.value = chip.getAttribute('data-msg') || '';
+        midPartsMsgEnabled = true;
+        midPartsSwitchEl.checked = true;
+        document.getElementById('midPartsMsgBody').style.display = 'block';
         syncSectionQuickChipsHighlight();
         updateBadgePreview();
         saveSessionCheckpoint();
@@ -3467,6 +3659,9 @@
     document.querySelectorAll('#lastPartQuickChips .m3-choice-chip').forEach(chip => {
       chip.addEventListener('click', () => {
         lastPartInputEl.value = chip.getAttribute('data-msg') || '';
+        lastPartMsgEnabled = true;
+        lastPartSwitchEl.checked = true;
+        document.getElementById('lastPartMsgBody').style.display = 'block';
         syncSectionQuickChipsHighlight();
         updateBadgePreview();
         saveSessionCheckpoint();
@@ -3486,11 +3681,12 @@
 
     function updateBadgePreview() {
       const tpl = document.getElementById('overlayTemplateInput').value.trim() || 'Part {n}/{total}';
+      const firstMsg = firstPartMsgEnabled ? firstPartInputEl.value.trim() : '';
       const midMsg = midPartsMsgEnabled ? midPartsInputEl.value.trim() : '';
       const lastMsg = lastPartMsgEnabled ? lastPartInputEl.value.trim() : '';
       const combineBlock = document.getElementById('customMsgCombineBlock');
       if (combineBlock) {
-        combineBlock.style.display = (overlayMode !== 'never' && (Boolean(midMsg) || Boolean(lastMsg))) ? 'block' : 'none';
+        combineBlock.style.display = (overlayMode !== 'never' && (Boolean(firstMsg) || Boolean(midMsg) || Boolean(lastMsg))) ? 'block' : 'none';
       }
 
       const previewLabelEl = document.getElementById('badgePreviewLabel');
@@ -3500,32 +3696,44 @@
       const endHintEl = document.getElementById('badgeEndSummaryHint');
       if (!badgePreview) return;
 
-      const samplePart = resolvePartOverlay(1, 20);
+      const sampleFirst = resolvePartOverlay(1, 20);
+      const sampleMid = resolvePartOverlay(2, 20);
       const sampleLast = resolvePartOverlay(20, 20);
 
-      if (samplePart.resolvedPrimary) {
-        if (previewLabelEl) previewLabelEl.textContent = 'LIVE BADGE PREVIEW (PARTS 1–19):';
-        badgePreview.textContent = samplePart.resolvedPrimary;
+      if (sampleMid.resolvedPrimary) {
+        if (previewLabelEl) {
+          previewLabelEl.textContent = firstPartMsgEnabled
+            ? 'LIVE BADGE PREVIEW (MIDDLE PARTS 2–19):'
+            : 'LIVE BADGE PREVIEW (PARTS 1–19):';
+        }
+        badgePreview.textContent = sampleMid.resolvedPrimary;
         badgePreview.style.opacity = '1';
       } else {
         if (previewLabelEl) previewLabelEl.textContent = 'LIVE OVERLAY BADGE PREVIEW:';
-        badgePreview.textContent = lastMsg ? 'No overlay on Parts 1–19' : 'No Auto Label (Add custom if desired)';
+        badgePreview.textContent = (firstMsg || lastMsg) ? 'No overlay on middle parts' : 'No Auto Label (Add custom if desired)';
         badgePreview.style.opacity = '0.55';
       }
 
       if (secWrap && secTextEl) {
-        if (samplePart.resolvedSecondary) {
+        if (sampleMid.resolvedSecondary) {
           secWrap.style.display = 'inline-flex';
-          secTextEl.textContent = samplePart.resolvedSecondary;
+          secTextEl.textContent = sampleMid.resolvedSecondary;
         } else {
           secWrap.style.display = 'none';
         }
       }
 
       if (endHintEl) {
-        if (sampleLast.resolvedText) {
+        const hints = [];
+        if (firstMsg && sampleFirst.resolvedText) {
+          hints.push(`Start Part 1/20: "${sampleFirst.resolvedText}"`);
+        }
+        if (sampleLast.resolvedText && (lastMsg || sampleLast.resolvedText !== sampleMid.resolvedText)) {
+          hints.push(`Final Part 20/20: "${sampleLast.resolvedText}"`);
+        }
+        if (hints.length > 0) {
           endHintEl.style.display = 'block';
-          endHintEl.textContent = `Final Part 20/20 will show: "${sampleLast.resolvedText}"`;
+          endHintEl.textContent = hints.join('  •  ');
         } else {
           endHintEl.style.display = 'none';
         }
@@ -3639,9 +3847,12 @@
         } else if (ovResolved.source === 'hidden') {
           msgPreviewSpan.textContent = '🚫 Denied / Hidden on this part';
         } else {
+          const isFirst = plannedSegments.length > 0 && seg.index === plannedSegments[0].index;
           msgPreviewSpan.textContent = isLast
             ? '➕ No overlay — tap to add "The End" or custom msg'
-            : '➕ No overlay — tap to add custom message';
+            : (isFirst
+              ? '➕ No overlay — tap to add Start / Opening msg'
+              : '➕ No overlay — tap to add custom message');
         }
 
         const msgActionHint = document.createElement('span');
@@ -3656,6 +3867,10 @@
         itemsWrapper.appendChild(tile);
       });
 
+      const startQuickBtn = document.getElementById('editFirstPartMsgBtn');
+      if (startQuickBtn) {
+        startQuickBtn.style.display = total > 0 ? 'inline-block' : 'none';
+      }
       const endQuickBtn = document.getElementById('editLastPartMsgBtn');
       if (endQuickBtn) {
         endQuickBtn.style.display = total > 0 ? 'inline-block' : 'none';
@@ -3806,6 +4021,12 @@
       editingPartIndex = null;
     });
 
+    document.getElementById('editFirstPartMsgBtn').addEventListener('click', () => {
+      if (plannedSegments.length > 0) {
+        openPartMessageModal(plannedSegments[0].index);
+      }
+    });
+
     document.getElementById('editLastPartMsgBtn').addEventListener('click', () => {
       if (plannedSegments.length > 0) {
         openPartMessageModal(plannedSegments[plannedSegments.length - 1].index);
@@ -3816,6 +4037,7 @@
       const autoResumeFromPart = options.autoResumeFromPart || null;
       log('Calculating clip segments for Plan Review...', 'info');
       const mergeRemainder = document.getElementById('mergeRemainderToggle').checked;
+      const shortsMargin = Math.max(0.5, Math.min(5.0, parseFloat(document.getElementById('shortsMarginInput')?.value || '1.0') || 1.0));
       const customBase = document.getElementById('customBaseNameInput').value.trim() || 'video';
 
       try {
@@ -3825,6 +4047,7 @@
           body: JSON.stringify({
             filepath: activeVideoPath,
             split_duration: selectedPresetDur,
+            shorts_margin: shortsMargin,
             trim_start: trimStartSec,
             trim_end: trimEndSec,
             merge_remainder: mergeRemainder,
@@ -4394,9 +4617,15 @@
     // STEP 7: AI METADATA & SCHEDULED YOUTUBE STUDIO PUBLISHER
     // =========================================================================
     const YT_QUEUE_STORAGE_KEY = 'storyfeed_yt_queue_v2';
+    const YT_SEO_LOCAL_CACHE_KEY = 'storyfeed_yt_seo_cache_v1';
     let ytPublishItems = [];
     let ytPublishMode = 'daily_slots'; // 'daily_slots' | 'interval' | 'public' | 'unlisted' | 'private'
     let ytVideoType = 'auto'; // 'auto' | 'shorts' | 'standard_video'
+    let ytPublishPaused = false;
+    let ytPauseRequested = false;
+    let ytPausedListIndex = 0;
+    let ytActiveUploadJobId = '';
+    let ytUploadInFlight = false;
     let ytAiPresets = {
       gemini: { label: 'Google Gemini (Separate Account)', base_url: '', default_model: 'gemini-2.5-flash', requires_key: true },
       openai: { label: 'OpenAI (ChatGPT / GPT-4o Vision)', base_url: 'https://api.openai.com/v1', default_model: 'gpt-4o-mini', requires_key: true },
@@ -4453,10 +4682,18 @@
       if (keyWrap) keyWrap.style.display = isOffline ? 'none' : 'block';
       if (endpointRow) endpointRow.style.display = isOffline ? 'none' : 'grid';
       if (baseWrap) baseWrap.style.display = showBaseUrl ? 'block' : 'none';
+      const addKeyBtn = document.getElementById('ytAddGeminiKeyBtn');
+      const poolWrap = document.getElementById('ytGeminiKeyPoolWrap');
+      const resetWrap = document.getElementById('ytGeminiResetWrap');
+      if (addKeyBtn) addKeyBtn.style.display = provider === 'gemini' ? 'inline-flex' : 'none';
+      if (poolWrap && provider !== 'gemini') poolWrap.style.display = 'none';
+      if (resetWrap && provider !== 'gemini') resetWrap.style.display = 'none';
       if (keyInput) {
-        keyInput.placeholder = provider === 'ollama'
-          ? 'API Key (Optional for local Ollama)'
-          : `API Key for ${p.label} (separate from YouTube OAuth)`;
+        keyInput.placeholder = provider === 'gemini'
+          ? 'Add 1 or multiple Gemini API keys (comma separated — auto-fails over!)'
+          : (provider === 'ollama'
+            ? 'API Key (Optional for local Ollama)'
+            : `API Key for ${p.label} (separate from YouTube OAuth)`);
       }
       if (fillDefaults) {
         if (modelInput && p.default_model) modelInput.value = p.default_model;
@@ -4573,11 +4810,300 @@
       return ytPublishMode;
     }
 
+    let ytActiveFolderName = '';
+    function getYouTubeFolderName() {
+      return ytActiveFolderName || getEffectiveBaseName() || 'StoryFeed_Clips';
+    }
+
+    const YT_SAFE_GENERIC_WORDS = new Set([
+      'the', 'a', 'an', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'by', 'with',
+      'from', 'is', 'it', 'my', 'our', 'this', 'that', 'you', 'your', 'part', 'parts',
+      'ep', 'episode', 'episodes', 'clip', 'clips', 'video', 'videos', 'short', 'shorts',
+      'reel', 'reels', 'story', 'storyfeed', 'storytime', 'series', 'full', 'scene',
+      'scenes', 'moment', 'moments', 'highlight', 'highlights', 'final', 'finale',
+      'ending', 'twist', 'action', 'drama', 'comedy', 'thriller', 'horror', 'suspense',
+      'emotional', 'emotion', 'motivational', 'motivation', 'romance', 'love', 'revenge',
+      'mystery', 'gaming', 'tech', 'music', 'entertainment', 'vlog', 'news', 'sports',
+      'viral', 'trending', 'watch', 'wait', 'must', 'new', 'best', 'top', 'official',
+      'audio', 'language', 'english', 'hindi', 'tamil', 'telugu', 'malayalam', 'kannada',
+      'spanish', 'french', 'hd', 'uhd', '4k', '2k', '1080p', '720p', '480p', '360p',
+      'mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', 'local', 'folder', 'output', 'outputs',
+      'split', 'unsplit', 'shortsseries', 'youtubeshorts', 'viralshorts', 'status',
+    ]);
+    const YT_RELEASE_NOISE_RE = /\b(?:hindi\s+dubbed\s+(?:full\s+)?(?:movie|web\s*series|series|show)|tamil\s+full\s+movie|telugu\s+full\s+movie|malayalam\s+full\s+movie|kannada\s+full\s+movie|dubbed\s+(?:movie|web\s*series|series)|full\s+(?:movie|web\s*series|episode|novel|audiobook)|new\s+(?:movie|web\s*series|novel)(?:\s+\d{4})?|movie\s+(?:scene|clip|recap|explained|explanation|review|summary)|recap\s+movie|film\s+(?:scene|recap|explained)|web\s*series(?:\s+(?:scene|clip|recap|explained|summary|episode|review))?|(?:light\s+|web\s+)?novels?(?:\s+(?:summary|recap|explained|review|chapter))?|book\s+(?:summary|recap|review)|audio\s*books?|anime(?:\s+(?:recap|explained|episode))?|tv\s+shows?|ott\s+series|full\s+episodes?|season\s+\d+(?:\s+episode\s+\d+)?|episode\s+\d+|movies?|films?|manhwas?|mangas?|k[- ]?dramas?|c[- ]?dramas?|official\s+trailer|official\s+teaser|web[- ]?dl|webrip|hdrip|blu[- ]?ray|brrip|dvdrip|camrip|predvd|x264|x265|hevc|hdts|1080p|720p|480p|netflix|amazon\s+prime|hotstar|jio\s*cinema|sony\s*liv|zee5)\b/gi;
+    const YT_BLOCKED_MEDIA_HASHTAG_RE = /#(?:movies?|films?|cinema|webseries|tvseries|tvshow|novels?|lightnovels?|webnovels?|audiobooks?|manhwa|manga|kdrama|cdrama|anime|movierecap|moviescene|movieclip|webseriesexplained|fullepisode|tollywood|bollywood|kollywood|hollywood|mollywood|sandalwood|netflix|primevideo|hotstar|jiocinema|zee5|sonyliv)\b/gi;
+    const YT_BLOCKED_SINGLE_TAGS = new Set([
+      'movie', 'movies', 'film', 'films', 'cinema',
+      'webseries', 'web-series', 'tvseries', 'tvshow', 'kdrama', 'cdrama', 'anime',
+      'novel', 'novels', 'lightnovel', 'webnovel', 'audiobook', 'book', 'books',
+      'movierecap', 'moviescene', 'movieclip', 'webseriesexplained', 'fullepisode',
+      'tollywood', 'bollywood', 'kollywood', 'hollywood', 'mollywood', 'sandalwood',
+      'netflix', 'primevideo', 'hotstar', 'jiocinema', 'zee5', 'sonyliv',
+    ]);
+
+    function isMovieGuardEnabled() {
+      const sw = document.getElementById('ytExcludeMovieNamesSwitch');
+      return !sw || sw.checked;
+    }
+
+    function escapeRegExp(s) {
+      return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function collectWebBlockedTerms(sourceNames = [], extraTerms = []) {
+      const terms = new Set();
+      [...(sourceNames || []), ...(extraTerms || [])].forEach(raw => {
+        let clean = String(raw || '').trim()
+          .replace(/\.(?:mp4|mov|mkv|webm|avi|m4v|ts|flv)$/i, '')
+          .replace(/_part_\d+(?:_short)?(?:_\d+)?$/i, '')
+          .replace(/_\d{8,}$/, '')
+          .replace(/[()\[\]{}]+/g, ' ')
+          .replace(/[_.+\-]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!clean) return;
+        const words = clean.split(' ').filter(Boolean);
+        const isSafeOrNum = w => YT_SAFE_GENERIC_WORDS.has(w.toLowerCase()) || /^\d+$/.test(w);
+        if (!words.some(w => !isSafeOrNum(w))) return;
+        if (clean.length >= 3) terms.add(clean);
+        const noYear = words.filter(w => !/^(?:19|20)\d{2}$/.test(w));
+        if (noYear.length > 0) {
+          const ny = noYear.join(' ');
+          if (ny.length >= 3 && noYear.some(w => !isSafeOrNum(w))) terms.add(ny);
+          const comp = ny.replace(/[^a-zA-Z0-9]/g, '');
+          if (comp.length >= 5) terms.add(comp);
+        }
+        const fullComp = clean.replace(/[^a-zA-Z0-9]/g, '');
+        if (fullComp.length >= 5) terms.add(fullComp);
+        noYear.forEach((w, i) => {
+          const letters = w.replace(/[^a-zA-Z]/g, '');
+          if (!isSafeOrNum(w) && (letters.length >= 4 || (w.length >= 3 && w === w.toUpperCase()))) {
+            terms.add(w);
+          }
+          if (i + 1 < noYear.length && !YT_SAFE_GENERIC_WORDS.has(w.toLowerCase()) && /^(?:\d{1,2}|II|III|IV)$/i.test(noYear[i + 1])) {
+            terms.add(`${w} ${noYear[i + 1]}`);
+          }
+        });
+      });
+      return Array.from(terms).sort((a, b) => b.length - a.length);
+    }
+
+    function scrubWebText(text, blockedTerms) {
+      let out = String(text || '');
+      if (!out.trim()) return '';
+      (blockedTerms || []).forEach(term => {
+        const words = term.split(/[\s_.\-]+/).filter(Boolean).map(escapeRegExp);
+        if (words.length === 0) return;
+        const compact = term.replace(/[^a-zA-Z0-9]/g, '');
+        if (compact.length >= 3) {
+          out = out.replace(new RegExp(`#${escapeRegExp(compact)}(?:\\d{4})?\\b`, 'gi'), ' ');
+          out = out.replace(new RegExp(`\\b${escapeRegExp(compact)}\\b`, 'gi'), ' ');
+        }
+        const sepJoined = words.join('[\\s_.\\-]*');
+        out = out.replace(new RegExp(`(?:^|(?<=[^a-zA-Z0-9]))${sepJoined}(?:\\s*[\\(\\[]?(?:19|20)\\d{2}[\\)\\]]?)?(?=$|[^a-zA-Z0-9])`, 'gi'), ' ');
+      });
+      out = out.replace(YT_BLOCKED_MEDIA_HASHTAG_RE, ' ');
+      out = out.replace(YT_RELEASE_NOISE_RE, ' ');
+      out = out.replace(/\(\s*(?:(?:19|20)\d{2})?\s*\)/g, ' ');
+      out = out.replace(/\[\s*(?:(?:19|20)\d{2})?\s*\]/g, ' ');
+      out = out.replace(/\bPart\s+(\d+)\s*:\s*[-—–:|•,\s]*Part\s+\1\s*:/gi, 'Part $1:');
+      out = out.replace(/\bPart\s+\d+(?:\/\d+)?\s*[-—–:|•,]+\s*(?=#|$)/gi, ' ');
+      out = out.replace(/\s*[-—–:|•,/]+\s+(?=#)/g, ' ');
+      out = out.replace(/\s*[:|•—–-]{2,}\s*/g, ' — ');
+      return out.split('\n').map(l =>
+        l.replace(/[ \t]+/g, ' ').trim().replace(/^[\s\-—–:|•,/]+/, '').replace(/[\s\-—–:|•,/]+$/, '').replace(/^Part\s+\d+\s*:\s*$/i, '')
+      ).filter(Boolean).join('\n').trim();
+    }
+
+    function scrubWebTags(tags, blockedTerms, isShort) {
+      const seen = new Set();
+      const kept = [];
+      let budget = 0;
+      const addTag = (raw) => {
+        const clean = String(raw || '').replace(/#/g, '').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        const low = clean.replace(/[\s_.\-]+/g, ' ').trim().toLowerCase();
+        const comp = low.replace(/[^a-z0-9]/g, '');
+        if (YT_RELEASE_NOISE_RE.test(low) || YT_BLOCKED_SINGLE_TAGS.has(low)) {
+          YT_RELEASE_NOISE_RE.lastIndex = 0;
+          return;
+        }
+        YT_RELEASE_NOISE_RE.lastIndex = 0;
+        const isBlocked = (blockedTerms || []).some(t => {
+          const tl = t.toLowerCase();
+          const tc = tl.replace(/[^a-z0-9]/g, '');
+          return (tc.length >= 4 && comp.includes(tc)) || new RegExp(`(?:^|\\b)${escapeRegExp(tl)}(?:\\b|$)`, 'i').test(low);
+        });
+        if (isBlocked || seen.has(low)) return;
+        const cost = clean.length + (kept.length ? 1 : 0);
+        if (budget + cost > 500) return;
+        seen.add(low);
+        kept.push(clean);
+        budget += cost;
+      };
+      (tags || []).forEach(addTag);
+      if (isShort) addTag('shorts');
+      if (kept.length < 3) {
+        [...(isShort ? ['youtubeshorts', 'viral shorts'] : []), 'trending', 'must watch', 'storytime'].forEach(addTag);
+      }
+      return kept;
+    }
+
+    function sanitizeWebItemMetadata(it, folderName, isShort) {
+      if (!isMovieGuardEnabled() || !it) return it;
+      const blocked = collectWebBlockedTerms([folderName, it.clipName], it.blockedTerms || []);
+      const titleSuffix = isShort ? ' #Shorts' : '';
+      let nextTitle = scrubWebText(it.title || '', blocked);
+      const nonHashTitle = nextTitle.replace(/#[a-zA-Z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!nonHashTitle) {
+        const partIdx = it.partIndex || 1;
+        const total = it.totalParts || 1;
+        nextTitle = total > 1
+          ? `Part ${partIdx}/${total} • Wait For That Moment${titleSuffix}`
+          : `Watch Till The Very End 🔥${titleSuffix}`;
+      } else if (isShort && !/#shorts/i.test(nextTitle)) {
+        nextTitle = `${nextTitle} #Shorts`;
+      }
+      let nextDesc = scrubWebText(it.description || '', blocked);
+      const nonHashDesc = nextDesc.replace(/#[a-zA-Z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!nonHashDesc) {
+        const partIdx = it.partIndex || 1;
+        const total = it.totalParts || 1;
+        nextDesc = total > 1
+          ? `Part ${partIdx} of ${total} — Wait for what happens next!\nSubscribe for the next part!${isShort ? '\n\n#Shorts #YouTubeShorts' : ''}`
+          : `Watch till the very end!\nSubscribe for more uploads!${isShort ? '\n\n#Shorts #YouTubeShorts' : ''}`;
+      }
+      return {
+        ...it,
+        title: nextTitle.slice(0, 100),
+        description: nextDesc.slice(0, 5000),
+        tags: scrubWebTags(it.tags || [], blocked, isShort),
+        pinnedComment: scrubWebText(it.pinnedComment || '', blocked),
+        blockedTerms: blocked,
+      };
+    }
+
+    function loadLocalSeoMap(folderName) {
+      try {
+        const raw = localStorage.getItem(YT_SEO_LOCAL_CACHE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return {};
+        return parsed[folderName] || {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function saveLocalSeoMap(folderName, items) {
+      try {
+        if (!folderName || !Array.isArray(items) || items.length === 0) return;
+        const raw = localStorage.getItem(YT_SEO_LOCAL_CACHE_KEY);
+        const store = (raw ? JSON.parse(raw) : {}) || {};
+        const folderMap = store[folderName] || {};
+        items.forEach(it => {
+          if (!it || !it.clipName) return;
+          folderMap[it.clipName] = {
+            title: it.title || '',
+            description: it.description || '',
+            tags: Array.isArray(it.tags) ? it.tags : [],
+            categoryId: it.categoryId || '24',
+            defaultLanguage: it.defaultLanguage || '',
+            defaultAudioLanguage: it.defaultAudioLanguage || '',
+            pinnedComment: it.pinnedComment || '',
+            containsSyntheticMedia: it.containsSyntheticMedia,
+            blockedTerms: Array.isArray(it.blockedTerms) ? it.blockedTerms : [],
+            source: it.aiSource || 'template',
+            status: it.status || 'pending',
+            videoId: it.videoId || '',
+            studioUrl: it.studioUrl || '',
+            publishAt: it.publishAt || '',
+            thumbnailName: it.thumbnailName || '',
+            thumbnailUrl: it.thumbnailUrl || '',
+            publishModeOverride: it.publishModeOverride || 'use_default',
+            videoTypeOverride: it.videoTypeOverride || 'use_default',
+            has_ai_seo: Boolean((it.aiSource && it.aiSource !== 'template') || it.status === 'ai_ready' || it.status === 'published'),
+          };
+        });
+        store[folderName] = folderMap;
+        localStorage.setItem(YT_SEO_LOCAL_CACHE_KEY, JSON.stringify(store));
+      } catch (_) {}
+    }
+
+    async function persistSeoItemsToServer(folderName, items) {
+      if (!folderName || !Array.isArray(items) || items.length === 0) return;
+      saveLocalSeoMap(folderName, items);
+      try {
+        await fetch('/api/ai/seo_cache_save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            folder_name: folderName,
+            items: items.map(it => ({
+              clip_name: it.clipName,
+              part_index: it.partIndex,
+              total_parts: it.totalParts,
+              title: it.title || '',
+              description: it.description || '',
+              tags: Array.isArray(it.tags) ? it.tags : [],
+              categoryId: it.categoryId || '24',
+              defaultLanguage: it.defaultLanguage || '',
+              defaultAudioLanguage: it.defaultAudioLanguage || '',
+              pinnedComment: it.pinnedComment || '',
+              containsSyntheticMedia: it.containsSyntheticMedia,
+              blockedTerms: Array.isArray(it.blockedTerms) ? it.blockedTerms : [],
+              source: it.aiSource || 'template',
+              status: it.status || 'pending',
+              videoId: it.videoId || '',
+              studioUrl: it.studioUrl || '',
+              publishAt: it.publishAt || '',
+              thumbnailName: it.thumbnailName || '',
+              thumbnailUrl: it.thumbnailUrl || '',
+              publishModeOverride: it.publishModeOverride || 'use_default',
+              videoTypeOverride: it.videoTypeOverride || 'use_default',
+              has_ai_seo: Boolean((it.aiSource && it.aiSource !== 'template') || it.status === 'ai_ready' || it.status === 'published'),
+            })),
+          }),
+        });
+      } catch (_) {}
+    }
+
+    function applyCachedSeoFields(baseItem, cached) {
+      if (!cached || typeof cached !== 'object') return baseItem;
+      const cachedSource = cached.source || cached.aiSource || '';
+      const hasAi = Boolean(cached.has_ai_seo || (cachedSource && cachedSource !== 'template'));
+      const isPub = (cached.status === 'published' || Boolean(cached.videoId));
+      return {
+        ...baseItem,
+        title: (cached.title || baseItem.title || '').slice(0, 100),
+        description: (cached.description || baseItem.description || '').slice(0, 5000),
+        tags: Array.isArray(cached.tags) && cached.tags.length > 0 ? cached.tags : baseItem.tags,
+        categoryId: cached.categoryId || baseItem.categoryId || '24',
+        defaultLanguage: cached.defaultLanguage ?? baseItem.defaultLanguage ?? '',
+        defaultAudioLanguage: cached.defaultAudioLanguage ?? baseItem.defaultAudioLanguage ?? '',
+        pinnedComment: cached.pinnedComment ?? baseItem.pinnedComment ?? '',
+        containsSyntheticMedia: cached.containsSyntheticMedia ?? baseItem.containsSyntheticMedia ?? null,
+        blockedTerms: Array.from(new Set([...(baseItem.blockedTerms || []), ...(cached.blockedTerms || [])])),
+        thumbnailName: cached.thumbnailName || baseItem.thumbnailName || '',
+        thumbnailUrl: cached.thumbnailUrl || baseItem.thumbnailUrl || '',
+        publishModeOverride: cached.publishModeOverride || baseItem.publishModeOverride || 'use_default',
+        videoTypeOverride: cached.videoTypeOverride || baseItem.videoTypeOverride || 'use_default',
+        publishAt: cached.publishAt || baseItem.publishAt || '',
+        videoId: cached.videoId || baseItem.videoId || '',
+        studioUrl: cached.studioUrl || baseItem.studioUrl || '',
+        aiSource: hasAi ? (cachedSource || 'cache') : baseItem.aiSource,
+        status: isPub ? 'published' : (hasAi ? 'ai_ready' : baseItem.status),
+        selected: isPub ? false : baseItem.selected,
+      };
+    }
+
     function saveYouTubeQueueCheckpoint() {
+      saveLocalSeoMap(getYouTubeFolderName(), ytPublishItems);
       try {
         localStorage.setItem(YT_QUEUE_STORAGE_KEY, JSON.stringify({
-          folderName: getEffectiveBaseName() || 'ShortsSeries',
+          folderName: getYouTubeFolderName(),
           seriesTitle: document.getElementById('ytSeriesTitleInput').value,
+          excludeMovieNames: isMovieGuardEnabled(),
           niche: document.getElementById('ytNicheInput').value,
           defaultCategoryId: document.getElementById('ytDefaultCategorySelect').value,
           defaultLanguage: document.getElementById('ytDefaultLanguageSelect').value,
@@ -4677,8 +5203,12 @@
         if (aiBadge) {
           const shortMap = { gemini: 'Gemini', openai: 'OpenAI', groq: 'Groq', openrouter: 'OpenRouter', ollama: 'Ollama', custom: 'Custom AI', offline: 'Offline SEO' };
           const tag = shortMap[aiProvider] || aiProvider;
-          aiBadge.textContent = res.has_ai_key ? `${tag} ✓` : tag;
+          const kCnt = Number(res.gemini_keys_count || 0);
+          aiBadge.textContent = aiProvider === 'gemini' && kCnt > 0
+            ? `${tag} (${kCnt} key${kCnt > 1 ? 's' : ''}) ✓`
+            : (res.has_ai_key ? `${tag} ✓` : tag);
         }
+        renderGeminiKeyPoolSummary(res.gemini_keys_summary || [], aiProvider);
         if (res.categories) {
           populateSelectFromSource(document.getElementById('ytDefaultCategorySelect'), res.categories, true);
           populateSelectFromSource(document.getElementById('ytEditCategorySelect'), res.categories, true);
@@ -4721,15 +5251,75 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
-    function openYouTubePublisherFromResults(returnStep = 6) {
+    function renderGeminiKeyPoolSummary(list, provider) {
+      const wrap = document.getElementById('ytGeminiKeyPoolWrap');
+      const resetWrap = document.getElementById('ytGeminiResetWrap');
+      if (!wrap) return;
+      if (provider !== 'gemini' || !Array.isArray(list) || list.length === 0) {
+        wrap.style.display = 'none';
+        wrap.innerHTML = '';
+        if (resetWrap) resetWrap.style.display = 'none';
+        return;
+      }
+      wrap.style.display = 'grid';
+      wrap.style.gap = '4px';
+      wrap.innerHTML = '';
+      let hasBlocked = false;
+      list.forEach(k => {
+        const st = k.status || 'active';
+        if (st !== 'active') hasBlocked = true;
+        const colors = st === 'active'
+          ? { bg: 'rgba(74,222,128,0.14)', fg: '#86EFAC', label: 'Ready' }
+          : (st === 'exhausted'
+            ? { bg: 'rgba(245,158,11,0.16)', fg: '#FCD34D', label: 'Quota Used' }
+            : { bg: 'rgba(239,68,68,0.16)', fg: '#FCA5A5', label: 'Expired/Invalid' });
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;background:rgba(255,255,255,0.04);border:1px solid var(--md-sys-color-outline-variant);border-radius:8px;padding:4px 8px;font-size:10.5px;';
+        row.innerHTML = `<span style="color:#E2E8F0;font-weight:600;">Key ${k.index} • ${k.masked}</span>`;
+        const right = document.createElement('span');
+        right.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
+        const badge = document.createElement('span');
+        badge.style.cssText = `padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;background:${colors.bg};color:${colors.fg};`;
+        badge.textContent = colors.label;
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.textContent = '✕';
+        rmBtn.title = 'Remove this key';
+        rmBtn.style.cssText = 'background:none;border:none;color:#94A3B8;cursor:pointer;font-size:11px;padding:0 3px;';
+        rmBtn.addEventListener('click', async () => {
+          await fetch('/api/youtube/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ remove_gemini_fingerprint: k.fingerprint }),
+          });
+          await refreshYouTubeStatus();
+        });
+        right.appendChild(badge);
+        right.appendChild(rmBtn);
+        row.appendChild(right);
+        wrap.appendChild(row);
+      });
+      if (resetWrap) resetWrap.style.display = hasBlocked ? 'block' : 'none';
+    }
+
+    function openYouTubePublisherFromResults(returnStep = 6, overrideFolderName = '') {
       ytReturnStep = typeof returnStep === 'number' ? returnStep : 6;
+      ytActiveFolderName = overrideFolderName || getEffectiveBaseName() || 'StoryFeed_Clips';
       const startInput = document.getElementById('ytStartDateTimeInput');
       if (!startInput.value) startInput.value = defaultLocalStartDateTime();
-      const base = (getEffectiveBaseName() || 'ShortsSeries').replace(/[_-]+/g, ' ').trim();
+      const base = (ytActiveFolderName || 'ShortsSeries').replace(/[_-]+/g, ' ').trim();
       const seriesEl = document.getElementById('ytSeriesTitleInput');
-      if (!seriesEl.value) seriesEl.value = base;
 
-      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+      const folderName = getYouTubeFolderName();
+      const noteEl = document.getElementById('ytLoadedFolderNote');
+      if (noteEl) {
+        if (exportedClips.length > 0) {
+          noteEl.style.display = 'block';
+          noteEl.textContent = `Loaded folder "${folderName}" (${exportedClips.length} clip(s)).`;
+        } else {
+          noteEl.style.display = 'none';
+        }
+      }
       let savedQueue = null;
       try {
         const raw = localStorage.getItem(YT_QUEUE_STORAGE_KEY);
@@ -4740,6 +5330,20 @@
           }
         }
       } catch (_) {}
+
+      const exclSwitch = document.getElementById('ytExcludeMovieNamesSwitch');
+      if (exclSwitch && savedQueue && typeof savedQueue.excludeMovieNames === 'boolean') {
+        exclSwitch.checked = savedQueue.excludeMovieNames;
+      }
+      const guardOn = isMovieGuardEnabled();
+      if (guardOn) {
+        const curTopic = (seriesEl.value || '').trim().toLowerCase();
+        if (!curTopic || overrideFolderName || curTopic === base.toLowerCase() || curTopic === folderName.toLowerCase()) {
+          seriesEl.value = '';
+        }
+      } else if (!seriesEl.value || overrideFolderName) {
+        seriesEl.value = base;
+      }
 
       const prevByClipName = {};
       if (savedQueue) {
@@ -4782,33 +5386,84 @@
       }
 
       const defaultCat = document.getElementById('ytDefaultCategorySelect').value || '24';
+      const localSeoMap = loadLocalSeoMap(folderName);
       const totalParts = exportedClips.length;
       ytPublishItems = exportedClips.map((clip, i) => {
         const prev = prevByClipName[clip.name];
-        if (prev) return prev;
+        const dbCached = clip.cached_seo || localSeoMap[clip.name] || null;
         const dims = parseClipDimensions(clip);
         const tempItem = { duration: clip.duration || 0, width: dims.width, height: dims.height, videoTypeOverride: 'use_default' };
         const isShort = resolveItemIsShort(tempItem);
         const partIdx = clip.index || (i + 1);
+        if (prev) {
+          let restoredItem = {
+            ...prev,
+            idx: i,
+            partIndex: partIdx,
+            totalParts,
+            duration: clip.duration || prev.duration || 0,
+            rawDuration: clip.raw_duration || clip.duration || prev.rawDuration || 0,
+            width: dims.width || prev.width || 0,
+            height: dims.height || prev.height || 0,
+            status: (prev.videoId || prev.status === 'published')
+              ? 'published'
+              : (prev.status === 'uploading' ? 'pending' : (prev.status || 'pending')),
+            selected: (prev.videoId || prev.status === 'published') ? false : Boolean(prev.selected),
+          };
+          if (dbCached) {
+            if (restoredItem.status === 'pending' && restoredItem.aiSource === 'template') {
+              restoredItem = applyCachedSeoFields(restoredItem, dbCached);
+            } else if (dbCached.status === 'published' && dbCached.videoId) {
+              restoredItem = applyCachedSeoFields(restoredItem, dbCached);
+            }
+          }
+          return guardOn ? sanitizeWebItemMetadata(restoredItem, folderName, isShort) : restoredItem;
+        }
         const titleSuffix = isShort ? ' #Shorts' : '';
-        return {
+        const blocked = guardOn ? collectWebBlockedTerms([folderName, clip.name]) : [];
+        const nicheVal = (document.getElementById('ytNicheInput')?.value || 'Entertainment').trim() || 'Entertainment';
+        const nicheTag = nicheVal.replace(/[^a-zA-Z0-9]/g, '') || 'Viral';
+        const safeBaseTitle = guardOn
+          ? (totalParts > 1 ? `Part ${partIdx}/${totalParts} • Wait For That Moment${titleSuffix}` : `Watch Till The Very End 🔥${titleSuffix}`)
+          : (totalParts > 1 ? `${base} | Part ${partIdx}/${totalParts}${titleSuffix}` : `${base}${titleSuffix}`);
+        const safeDesc = guardOn
+          ? (totalParts > 1
+              ? (isShort
+                  ? `Part ${partIdx} of ${totalParts} — Wait for what happens next!\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts #${nicheTag}`
+                  : `Part ${partIdx} of ${totalParts} — Watch until the end and subscribe for the next part!\n\n#${nicheTag} #StoryTime`)
+              : (isShort
+                  ? `Watch till the very end!\nSubscribe for more uploads!\n\n#Shorts #YouTubeShorts #${nicheTag}`
+                  : `Watch till the very end and subscribe for more!\n\n#${nicheTag} #MustWatch`))
+          : (isShort
+              ? `Part ${partIdx} of ${totalParts} — ${base}.\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts`
+              : `Part ${partIdx} of ${totalParts} — ${base}.\nWatch the full episode and subscribe for more parts!`);
+        const safeTags = guardOn
+          ? scrubWebTags(
+              isShort
+                ? ['shorts', 'youtubeshorts', 'viral shorts', 'trending', 'must watch', nicheVal.toLowerCase()]
+                : ['trending', 'must watch', 'storytelling', nicheVal.toLowerCase()],
+              blocked,
+              isShort
+            )
+          : (isShort
+              ? ['shorts', 'youtubeshorts', base.toLowerCase()]
+              : [base.toLowerCase(), `${base.toLowerCase()} part ${partIdx}`]);
+        let item = {
           idx: i,
           partIndex: partIdx,
           totalParts,
           clipName: clip.name,
           duration: clip.duration || 0,
+          rawDuration: clip.raw_duration || clip.duration || 0,
           width: dims.width,
           height: dims.height,
           overlayText: clip.overlay_text || '',
+          blockedTerms: blocked,
           selected: true,
           status: 'pending',
-          title: `${base} | Part ${partIdx}/${totalParts}${titleSuffix}`.slice(0, 100),
-          description: isShort
-            ? `Part ${partIdx} of ${totalParts} — ${base}.\nSubscribe for the next part!\n\n#Shorts #YouTubeShorts`
-            : `Part ${partIdx} of ${totalParts} — ${base}.\nWatch the full episode and subscribe for more parts!`,
-          tags: isShort
-            ? ['shorts', 'youtubeshorts', base.toLowerCase()]
-            : [base.toLowerCase(), `${base.toLowerCase()} part ${partIdx}`],
+          title: safeBaseTitle.slice(0, 100),
+          description: safeDesc,
+          tags: safeTags,
           categoryId: defaultCat,
           videoTypeOverride: 'use_default',
           defaultLanguage: '',
@@ -4831,13 +5486,98 @@
           errorMsg: '',
           aiSource: 'template',
         };
+        if (dbCached) item = applyCachedSeoFields(item, dbCached);
+        return guardOn ? sanitizeWebItemMetadata(item, folderName, isShort) : item;
       });
 
+      ytPublishPaused = false;
+      ytPauseRequested = false;
+      ytPausedListIndex = 0;
+      syncUploadPauseUi();
       refreshYouTubeStatus();
+      refreshWebOutputFolders();
+      // Also query server SQLite SEO DB asynchronously for newly exported folders
+      fetch('/api/ai/seo_cache_get', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder_name: folderName, clip_names: ytPublishItems.map(x => x.clipName) }),
+      })
+        .then(r => r.json())
+        .then(cacheRes => {
+          const seoMap = (cacheRes && cacheRes.seo_map) || {};
+          let hydrated = 0;
+          ytPublishItems = ytPublishItems.map(it => {
+            const c = seoMap[it.clipName];
+            if (!c || (it.status === 'published' && it.videoId)) return it;
+            const shouldApply = (it.status === 'pending' && it.aiSource === 'template') || c.status === 'published';
+            if (!shouldApply) return it;
+            hydrated++;
+            const merged = applyCachedSeoFields(it, c);
+            return guardOn ? sanitizeWebItemMetadata(merged, folderName, resolveItemIsShort(merged)) : merged;
+          });
+          if (hydrated > 0) {
+            renderYouTubeQueueList();
+            log(`Loaded cached SEO for ${hydrated} clip(s) from database (no AI re-run needed).`, 'info');
+          }
+        })
+        .catch(() => {});
       recalcYouTubeScheduleSlots().then(() => {
         renderYouTubeQueueList();
         goToStep(7);
       });
+    }
+
+    async function refreshWebOutputFolders() {
+      const sel = document.getElementById('ytFolderSelect');
+      const noteEl = document.getElementById('ytLoadedFolderNote');
+      if (!sel) return;
+      try {
+        const resp = await fetch('/api/outputs/folders');
+        if (!resp.ok) {
+          if (noteEl && resp.status === 404) {
+            noteEl.style.display = 'block';
+            noteEl.style.color = '#FCA5A5';
+            noteEl.textContent = '⚠️ Web Tester server is outdated (404). Restart ./run_web_tester.sh and refresh.';
+          }
+          return;
+        }
+        const res = await resp.json();
+        const folders = Array.isArray(res.folders) ? res.folders : [];
+        const prev = sel.value;
+        sel.innerHTML = '<option value="">-- Select Output Folder --</option>';
+        folders.forEach(f => {
+          const opt = document.createElement('option');
+          opt.value = f.folder_name;
+          opt.textContent = `${f.folder_name} (${f.clip_count} clips)`;
+          sel.appendChild(opt);
+        });
+        if (ytActiveFolderName && folders.some(f => f.folder_name === ytActiveFolderName)) {
+          sel.value = ytActiveFolderName;
+        } else if (prev && folders.some(f => f.folder_name === prev)) {
+          sel.value = prev;
+        }
+      } catch (_) {}
+    }
+
+    async function loadWebOutputFolderIntoQueue(folderName) {
+      if (!folderName) return;
+      const noteEl = document.getElementById('ytLoadedFolderNote');
+      const resp = await fetch(`/api/existing_clips?folder_name=${encodeURIComponent(folderName)}`);
+      const res = await resp.json().catch(() => ({}));
+      const clips = Array.isArray(res.clips) ? res.clips : [];
+      if (clips.length === 0) {
+        if (noteEl) {
+          noteEl.style.display = 'block';
+          noteEl.style.color = '#FCA5A5';
+          noteEl.textContent = `No playable video clips found in folder "${folderName}".`;
+        }
+        log(`No playable video clips found in folder "${folderName}".`, 'warn');
+        return;
+      }
+      if (noteEl) noteEl.style.color = '#86EFAC';
+      exportedClips = clips;
+      openYouTubePublisherFromResults(ytReturnStep || 1, folderName);
+      log(`Loaded ${clips.length} clip(s) from folder "${folderName}" for YouTube scheduling.`, 'success');
     }
 
     function classifyLocalPeriod(d) {
@@ -4912,6 +5652,20 @@
       }
     }
 
+    function formatDurationWithMs(seconds) {
+      const s = Number(seconds || 0);
+      if (!Number.isFinite(s) || s <= 0) return 'Probing length...';
+      const totalMs = Math.round(s * 1000);
+      const hrs = Math.floor(totalMs / 3600000);
+      const mins = Math.floor((totalMs % 3600000) / 60000);
+      const secs = Math.floor((totalMs % 60000) / 1000);
+      const ms = totalMs % 1000;
+      const pad2 = n => String(n).padStart(2, '0');
+      const pad3 = n => String(n).padStart(3, '0');
+      const clock = hrs > 0 ? `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}.${pad3(ms)}` : `${pad2(mins)}:${pad2(secs)}.${pad3(ms)}`;
+      return `${clock} (${s.toFixed(3)}s)`;
+    }
+
     function formatItemVisibilityLabel(it) {
       const effMode = resolveEffectivePublishMode(it);
       if (effMode === 'public') return 'Public Now';
@@ -4946,8 +5700,15 @@
 
         const pillColors = {
           pending: { bg: 'rgba(148,163,184,0.18)', fg: '#CBD5E1', label: 'PENDING' },
-          ai_ready: { bg: 'rgba(139,92,246,0.22)', fg: '#C4B5FD', label: it.aiSource === 'gemini' ? 'GEMINI AI' : 'SEO READY' },
+          ai_ready: {
+            bg: 'rgba(139,92,246,0.22)',
+            fg: '#C4B5FD',
+            label: (it.aiSource === 'cache' || it.aiSource === 'sqlite')
+              ? 'CACHED SEO'
+              : (it.aiSource === 'manual' ? 'SAVED SEO' : (it.aiSource === 'gemini' ? 'GEMINI AI' : 'SEO READY')),
+          },
           uploading: { bg: 'rgba(59,130,246,0.22)', fg: '#93C5FD', label: 'UPLOADING' },
+          paused: { bg: 'rgba(245,158,11,0.22)', fg: '#FCD34D', label: 'PAUSED' },
           published: { bg: 'rgba(74,222,128,0.20)', fg: '#4ADE80', label: it.publishAt ? 'SCHEDULED' : 'UPLOADED' },
           failed: { bg: 'rgba(239,68,68,0.22)', fg: '#FCA5A5', label: 'FAILED' },
         };
@@ -4971,14 +5732,22 @@
         tLine.style.fontSize = '11.5px';
         tLine.style.fontWeight = '700';
         tLine.style.color = '#fff';
-        tLine.textContent = `Part ${it.partIndex}: ${it.title}`;
+        tLine.textContent = ytPublishItems.length > 1
+          ? `Part ${it.partIndex}: ${it.title}`
+          : (it.title || it.clipName);
         const fmtTag = resolveItemIsShort(it) ? 'SHORT' : 'VIDEO';
         const thumbFlag = it.thumbnailName ? ' • 🖼️ Thumb' : '';
         const aiFlag = it.containsSyntheticMedia === true ? ' • 🤖 AI-Disc' : '';
+        const durNum = Number(it.duration || 0);
+        const rawDurNum = Number(it.rawDuration || durNum || 0);
+        const willAutoTrim = fmtTag === 'SHORT' && Math.max(durNum, rawDurNum) > 179.4 && Math.max(durNum, rawDurNum) <= 182.0;
+        const overShortFlag = durNum > 180.0
+          ? ' • ⚠️ >180s Video'
+          : (willAutoTrim ? ` • ✂️ Safe-trim <179.2s Short${rawDurNum > 180.0 ? ` (raw ${rawDurNum.toFixed(3)}s)` : ''}` : '');
         const subLine = document.createElement('div');
         subLine.style.fontSize = '10px';
         subLine.style.color = 'var(--md-sys-color-on-surface-variant)';
-        subLine.textContent = `[${fmtTag}] 📅 ${formatItemVisibilityLabel(it)} • 🏷️ ${(it.tags || []).length}${thumbFlag}${aiFlag}`;
+        subLine.textContent = `[${fmtTag}] ⏱️ ${formatDurationWithMs(durNum)}${overShortFlag} • 📅 ${formatItemVisibilityLabel(it)} • 🏷️ ${(it.tags || []).length}${thumbFlag}${aiFlag}`;
         info.appendChild(tLine);
         info.appendChild(subLine);
 
@@ -5095,7 +5864,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             clip_name: it.clipName,
-            folder_name: getEffectiveBaseName() || 'StoryFeed_Clips',
+            folder_name: getYouTubeFolderName(),
             duration: it.duration || 0,
           }),
         }).then(r => r.json());
@@ -5142,8 +5911,12 @@
         const vTypeSel = document.getElementById('ytEditVideoTypeSelect').value;
         const effectiveVt = (vTypeSel && vTypeSel !== 'use_default') ? vTypeSel : ytVideoType;
         const prevIdx = ytEditingItemIdx > 0 ? ytPublishItems[ytEditingItemIdx - 1].title : '';
-        const res = await generateMetadataForItem(it, prevIdx, effectiveVt);
+        const res = await generateMetadataForItem(it, prevIdx, effectiveVt, true);
         if (res && res.success) {
+          it.aiSource = res.source || 'gemini';
+          if (Array.isArray(res.detectedMediaNames) && res.detectedMediaNames.length > 0) {
+            it.blockedTerms = Array.from(new Set([...(it.blockedTerms || []), ...res.detectedMediaNames]));
+          }
           document.getElementById('ytEditTitleInput').value = res.title || '';
           document.getElementById('ytEditDescInput').value = res.description || '';
           document.getElementById('ytEditTagsInput').value = (res.tags || []).join(', ');
@@ -5193,21 +5966,32 @@
       const thumbWrap = document.getElementById('ytEditThumbPreviewWrap');
       it.thumbnailName = thumbWrap.dataset.thumbName || '';
       it.thumbnailUrl = thumbWrap.dataset.thumbUrl || '';
+      if (isMovieGuardEnabled()) {
+        ytPublishItems[ytEditingItemIdx] = sanitizeWebItemMetadata(
+          it,
+          getYouTubeFolderName(),
+          resolveItemIsShort(it)
+        );
+      }
+      const savedIt = ytPublishItems[ytEditingItemIdx];
+      if (!savedIt.aiSource || savedIt.aiSource === 'template') savedIt.aiSource = 'manual';
+      if (savedIt.status !== 'published') savedIt.status = 'ai_ready';
 
       document.getElementById('ytEditItemModal').style.display = 'none';
       renderYouTubeQueueList();
       saveYouTubeQueueCheckpoint();
+      persistSeoItemsToServer(getYouTubeFolderName(), [savedIt]);
     });
 
-    async function generateMetadataForItem(it, previousTitle = '', overrideVideoType = null) {
+    async function generateMetadataForItem(it, previousTitle = '', overrideVideoType = null, forceRegenerate = false) {
       const aiProvider = document.getElementById('ytAiProviderSelect')?.value || 'gemini';
       const aiKey = document.getElementById('ytGeminiKeyInput').value.trim();
       const aiModel = document.getElementById('ytAiModelInput')?.value.trim() || '';
       const aiBaseUrl = document.getElementById('ytAiBaseUrlInput')?.value.trim() || '';
-      const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || 'ShortsSeries';
+      const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || (isMovieGuardEnabled() ? '' : 'ShortsSeries');
       const niche = document.getElementById('ytNicheInput').value.trim() || 'Entertainment';
       const language = document.getElementById('ytDefaultLanguageSelect').value || 'en';
-      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
+      const folderName = getYouTubeFolderName();
       const effectiveVt = overrideVideoType || ((it.videoTypeOverride && it.videoTypeOverride !== 'use_default') ? it.videoTypeOverride : ytVideoType);
 
       return await fetch('/api/ai/generate_metadata', {
@@ -5221,6 +6005,7 @@
           gemini_api_key: aiProvider === 'gemini' ? aiKey : '',
           series_title: seriesTitle,
           folder_name: folderName,
+          source_name: folderName,
           clip_name: it.clipName,
           part_index: it.partIndex,
           total_parts: it.totalParts,
@@ -5233,52 +6018,174 @@
           overlay_text: it.overlayText,
           playlist_url: ytSeriesPlaylistUrl,
           previous_title: previousTitle,
+          exclude_movie_names: isMovieGuardEnabled(),
+          blocked_terms: it.blockedTerms || [],
+          force_regenerate: Boolean(forceRegenerate),
+          use_cache: !forceRegenerate,
         }),
       }).then(r => r.json());
     }
 
-    async function runGenerateAllAiMetadata() {
+    async function runGenerateAllAiMetadata(forceRegenerate = false) {
       const btn = document.getElementById('ytGenerateAllBtn');
+      const regenBtn = document.getElementById('ytRegenAllForceBtn');
       btn.disabled = true;
-      btn.textContent = '✨ Analyzing Clips...';
+      if (regenBtn) regenBtn.disabled = true;
+      btn.textContent = forceRegenerate ? '🔄 Regenerating AI...' : '✨ Analyzing Clips...';
+      const folderName = getYouTubeFolderName();
       let prevTitle = '';
+      let skippedCached = 0;
 
       try {
         for (let i = 0; i < ytPublishItems.length; i++) {
           const it = ytPublishItems[i];
           if (!it.selected || it.status === 'published') continue;
+          const alreadyCached = !forceRegenerate &&
+            (it.status === 'ai_ready' || (it.aiSource && it.aiSource !== 'template')) &&
+            Boolean((it.title || '').trim()) &&
+            Boolean((it.description || '').trim());
+          if (alreadyCached) {
+            skippedCached++;
+            prevTitle = it.title || prevTitle;
+            continue;
+          }
           btn.textContent = `✨ AI ${i + 1}/${ytPublishItems.length}...`;
-          const res = await generateMetadataForItem(it, prevTitle);
+          const res = await generateMetadataForItem(it, prevTitle, null, forceRegenerate);
           if (res.success) {
             it.title = res.title;
             it.description = res.description;
             it.tags = res.tags || [];
             it.categoryId = res.categoryId || '24';
+            if (Array.isArray(res.detectedMediaNames) && res.detectedMediaNames.length > 0) {
+              it.blockedTerms = Array.from(new Set([...(it.blockedTerms || []), ...res.detectedMediaNames]));
+            }
             if (res.defaultLanguage) it.defaultLanguage = res.defaultLanguage;
             if (res.defaultAudioLanguage) it.defaultAudioLanguage = res.defaultAudioLanguage;
             if (res.pinnedComment != null) it.pinnedComment = res.pinnedComment;
             if (typeof res.containsSyntheticMedia === 'boolean') {
               it.containsSyntheticMedia = res.containsSyntheticMedia;
             }
-            it.aiSource = res.source || 'gemini';
+            it.aiSource = res.cached ? (res.source || 'cache') : (res.source || 'gemini');
             it.status = 'ai_ready';
             prevTitle = it.title;
+            if (res.note) log(`Part ${it.partIndex}: ${res.note}`, 'info');
+            if (Array.isArray(res.gemini_keys_summary)) {
+              renderGeminiKeyPoolSummary(res.gemini_keys_summary, document.getElementById('ytAiProviderSelect')?.value || 'gemini');
+            }
+            persistSeoItemsToServer(folderName, [it]);
             renderYouTubeQueueList();
           }
         }
         saveYouTubeQueueCheckpoint();
-        log('Generated full YouTube Studio SEO metadata for selected clips!', 'success');
+        if (skippedCached > 0) {
+          log(`Reused saved SEO cache for ${skippedCached} clip(s) (skipped duplicate AI calls).`, 'info');
+        } else {
+          log('Generated & cached full YouTube Studio SEO metadata!', 'success');
+        }
       } catch (err) {
         log(`AI generation error: ${err.message}`, 'error');
       } finally {
         btn.disabled = false;
+        if (regenBtn) regenBtn.disabled = false;
         btn.textContent = '✨ Generate AI SEO (All)';
       }
     }
 
+    function syncUploadPauseUi() {
+      const pauseBtn = document.getElementById('ytPausePublishBtn');
+      const resumeBtn = document.getElementById('ytResumePublishBtn');
+      const bottomResume = document.getElementById('ytResumeQueueBottomBtn');
+      const startBtn = document.getElementById('ytStartPublishBtn');
+      if (pauseBtn) {
+        pauseBtn.style.display = ytUploadInFlight ? 'inline-flex' : 'none';
+        pauseBtn.disabled = ytPauseRequested;
+        pauseBtn.textContent = ytPauseRequested ? '⏳ Pausing...' : '⏸ Pause';
+      }
+      if (resumeBtn) {
+        resumeBtn.style.display = (!ytUploadInFlight && ytPublishPaused) ? 'inline-flex' : 'none';
+      }
+      if (bottomResume) {
+        bottomResume.style.display = (!ytUploadInFlight && ytPublishPaused) ? 'inline-flex' : 'none';
+      }
+      if (startBtn) {
+        startBtn.disabled = ytUploadInFlight;
+        startBtn.textContent = ytUploadInFlight
+          ? '⏳ Uploading Queue...'
+          : '🚀 Upload & Schedule Selected One-by-One';
+      }
+    }
+
+    async function requestPauseYouTubeUpload() {
+      if (!ytUploadInFlight) return;
+      ytPauseRequested = true;
+      syncUploadPauseUi();
+      const progSub = document.getElementById('ytPublishProgressSub');
+      if (progSub) progSub.textContent = 'Pausing safely after current chunk (playlist & progress preserved)...';
+      log('Pause requested — finishing active chunk before pausing queue...', 'info');
+      if (ytActiveUploadJobId) {
+        try {
+          await fetch('/api/youtube/pause', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ job_id: ytActiveUploadJobId }),
+          });
+        } catch (_) {}
+      }
+    }
+
     async function runYouTubePublishQueue(startFromPos = 0) {
-      const folderName = getEffectiveBaseName() || 'StoryFeed_Clips';
-      const seriesTitle = document.getElementById('ytSeriesTitleInput').value.trim() || folderName;
+      if (ytUploadInFlight) return;
+      const hasPending = ytPublishItems.some((it, idx) =>
+        idx >= startFromPos &&
+        it &&
+        it.selected &&
+        it.status !== 'published' &&
+        it.status !== 'uploading' &&
+        !String(it.videoId || '').trim()
+      );
+      if (!hasPending) {
+        ytUploadInFlight = false;
+        ytPublishPaused = false;
+        ytPauseRequested = false;
+        syncUploadPauseUi();
+        const progCard = document.getElementById('ytPublishProgressCard');
+        const progTitle = document.getElementById('ytPublishProgressTitle');
+        const progBar = document.getElementById('ytPublishProgressBar');
+        const progSub = document.getElementById('ytPublishProgressSub');
+        const failedCount = ytPublishItems.filter(it => it && it.status === 'failed').length;
+        const allSelectedPublished =
+          ytPublishItems.length > 0 &&
+          startFromPos === 0 &&
+          ytPublishItems.every(it => !it.selected || it.status === 'published' || Boolean(String(it.videoId || '').trim()));
+        if (allSelectedPublished && failedCount === 0) {
+          if (progCard && ytPublishItems.length > 0) {
+            progCard.style.display = 'block';
+            if (progTitle) { progTitle.textContent = '✅ Selected Clips Already Uploaded'; progTitle.style.color = '#86EFAC'; }
+            if (progBar) progBar.style.width = '100%';
+            if (progSub) progSub.textContent = 'No pending selected clips remain (duplicate upload prevented).';
+          }
+          log('All selected clips are already uploaded to YouTube Studio (no duplicate upload started).', 'info');
+        } else {
+          if (progCard && ytPublishItems.length > 0) {
+            progCard.style.display = 'block';
+            if (progTitle) { progTitle.textContent = 'Queue Stopped'; progTitle.style.color = '#FCD34D'; }
+            if (progBar) progBar.style.width = '100%';
+            if (progSub) progSub.textContent = `${failedCount} failed / no remaining selected clips to upload.`;
+          }
+          log(`Queue stopped — ${failedCount} failed, no further pending clips selected.`, 'warn');
+        }
+        return;
+      }
+      ytUploadInFlight = true;
+      ytPauseRequested = false;
+      ytPublishPaused = false;
+      ytActiveUploadJobId = '';
+      syncUploadPauseUi();
+      const folderName = getYouTubeFolderName();
+      const rawSeriesInput = document.getElementById('ytSeriesTitleInput').value.trim();
+      const nicheVal = document.getElementById('ytNicheInput')?.value.trim() || 'Entertainment';
+      const guardOn = isMovieGuardEnabled();
+      const seriesTitle = guardOn ? rawSeriesInput : (rawSeriesInput || folderName);
       const createPl = document.getElementById('ytCreatePlaylistSwitch').checked;
 
       const defLang = document.getElementById('ytDefaultLanguageSelect').value || 'en';
@@ -5297,6 +6204,26 @@
       const progBar = document.getElementById('ytPublishProgressBar');
       const progSub = document.getElementById('ytPublishProgressSub');
       progCard.style.display = 'block';
+      progTitle.style.color = '#93C5FD';
+
+      const handleQueuePausedAt = (idx, item) => {
+        if (item && item.status !== 'published') {
+          item.status = 'paused';
+        }
+        ytPublishPaused = true;
+        ytPausedListIndex = idx;
+        ytUploadInFlight = false;
+        ytActiveUploadJobId = '';
+        progTitle.textContent = '⏸ Upload Queue Paused';
+        progTitle.style.color = '#FCD34D';
+        progSub.textContent = item
+          ? `Paused at Part ${item.partIndex}/${item.totalParts} (${item.clipName}). Playlist & uploaded clips saved — click Resume anytime.`
+          : 'Queue paused cleanly.';
+        renderYouTubeQueueList();
+        saveYouTubeQueueCheckpoint();
+        syncUploadPauseUi();
+        log(`Upload queue paused cleanly at queue index ${idx + 1}. Click Resume to continue.`, 'info');
+      };
 
       if (createPl && !ytSeriesPlaylistId) {
         try {
@@ -5305,8 +6232,15 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              title: `${seriesTitle} — Full Series`,
-              description: `All episodes for ${seriesTitle}. Watch from Part 1!`,
+              title: guardOn ? `${nicheVal} Clips — Full Series` : `${seriesTitle} — Full Series`,
+              description: guardOn
+                ? 'Watch all parts in sequence! Subscribe for more uploads.'
+                : `All episodes for ${seriesTitle}. Watch from Part 1!`,
+              series_title: seriesTitle,
+              folder_name: folderName,
+              source_name: folderName,
+              niche: nicheVal,
+              exclude_movie_names: guardOn,
               privacy_status: 'public',
             }),
           }).then(r => r.json());
@@ -5321,9 +6255,24 @@
         }
       }
 
+      let newlyUploadedCount = 0;
+      const seenClipsThisRun = new Set();
       for (let i = startFromPos; i < ytPublishItems.length; i++) {
         const it = ytPublishItems[i];
-        if (!it.selected || it.status === 'published') continue;
+        if (
+          !it.selected ||
+          it.status === 'published' ||
+          it.status === 'uploading' ||
+          String(it.videoId || '').trim() ||
+          seenClipsThisRun.has(it.clipName)
+        ) {
+          continue;
+        }
+        seenClipsThisRun.add(it.clipName);
+        if (ytPauseRequested) {
+          handleQueuePausedAt(i, it);
+          return;
+        }
 
         const effMode = resolveEffectivePublishMode(it);
         const effVt = (it.videoTypeOverride && it.videoTypeOverride !== 'use_default') ? it.videoTypeOverride : ytVideoType;
@@ -5343,7 +6292,11 @@
             body: JSON.stringify({
               clip_name: it.clipName,
               folder_name: folderName,
+              source_name: folderName,
               series_title: seriesTitle,
+              niche: nicheVal,
+              exclude_movie_names: guardOn,
+              blocked_terms: it.blockedTerms || [],
               part_index: it.partIndex,
               total_parts: it.totalParts,
               title: it.title,
@@ -5366,6 +6319,7 @@
               width: it.width || 0,
               height: it.height || 0,
               duration: it.duration || 0,
+              ai_source: it.aiSource || 'template',
               thumbnail_name: it.thumbnailName || '',
               playlist_id: ytSeriesPlaylistId,
               playlist_url: ytSeriesPlaylistUrl,
@@ -5373,14 +6327,29 @@
           }).then(r => r.json());
 
           if (!startRes.job_id) throw new Error(startRes.error || 'Could not start upload job');
+          ytActiveUploadJobId = startRes.job_id;
+          if (ytPauseRequested) {
+            await fetch('/api/youtube/pause', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ job_id: ytActiveUploadJobId }),
+            }).catch(() => {});
+          }
 
           let doneJob = null;
+          let wasPaused = false;
           while (true) {
             await new Promise(r => setTimeout(r, 400));
             const st = await fetch(`/api/job/${startRes.job_id}`).then(r => r.json());
             progBar.style.width = `${st.progress || 0}%`;
             if (st.status === 'done') { doneJob = st.result; break; }
+            if (st.status === 'paused') { wasPaused = true; break; }
             if (st.status === 'error') throw new Error(st.error || 'Upload error');
+          }
+          ytActiveUploadJobId = '';
+          if (wasPaused) {
+            handleQueuePausedAt(i, it);
+            return;
           }
 
           it.status = 'published';
@@ -5388,10 +6357,25 @@
           it.videoId = doneJob.video_id || '';
           it.studioUrl = doneJob.studio_url || '';
           it.errorMsg = '';
+          persistSeoItemsToServer(folderName, [it]);
           renderYouTubeQueueList();
           saveYouTubeQueueCheckpoint();
-          log(`Part ${it.partIndex} published in YouTube Studio (${it.videoId}) [${formatItemVisibilityLabel(it)}]`, 'success');
+          if (doneJob.already_published) {
+            log(`Part ${it.partIndex} already uploaded (${it.videoId}) — duplicate upload prevented.`, 'info');
+          } else {
+            newlyUploadedCount++;
+            log(`Part ${it.partIndex} published in YouTube Studio (${it.videoId}) [${formatItemVisibilityLabel(it)}]`, 'success');
+          }
+          if (doneJob.thumbnail_warning) {
+            log(`Part ${it.partIndex} thumbnail warning: ${doneJob.thumbnail_warning}`, 'warn');
+          }
+          if (doneJob.playlist_warning) {
+            log(`Part ${it.partIndex} playlist warning: ${doneJob.playlist_warning}`, 'warn');
+          }
         } catch (err) {
+          ytActiveUploadJobId = '';
+          ytUploadInFlight = false;
+          syncUploadPauseUi();
           it.status = 'failed';
           it.errorMsg = err.message;
           ytFailedItemIdx = i;
@@ -5405,13 +6389,152 @@
         }
       }
 
-      progTitle.textContent = '🎉 YouTube Studio Queue Complete!';
+      ytUploadInFlight = false;
+      ytPublishPaused = false;
+      ytPauseRequested = false;
+      syncUploadPauseUi();
+      progTitle.textContent = newlyUploadedCount > 0
+        ? '🎉 YouTube Studio Queue Complete!'
+        : '✅ Selected Clips Already Uploaded';
       progBar.style.width = '100%';
-      progSub.textContent = 'All selected videos uploaded & configured cleanly.';
-      log('All selected videos uploaded to YouTube Studio!', 'success');
+      progSub.textContent = newlyUploadedCount > 0
+        ? `Uploaded & scheduled ${newlyUploadedCount} clip(s) cleanly.`
+        : 'All selected clips were already published (no duplicates uploaded).';
+      log(
+        newlyUploadedCount > 0
+          ? `Uploaded ${newlyUploadedCount} clip(s) to YouTube Studio!`
+          : 'No new uploads needed — selected clips already published.',
+        newlyUploadedCount > 0 ? 'success' : 'info'
+      );
     }
 
     document.getElementById('btnOpenYoutubePublish').addEventListener('click', () => openYouTubePublisherFromResults(6));
+    document.getElementById('btnOpenYtFromHome').addEventListener('click', () => {
+      ytReturnStep = 1;
+      refreshYouTubeStatus();
+      refreshWebOutputFolders();
+      if (!document.getElementById('ytStartDateTimeInput').value) {
+        document.getElementById('ytStartDateTimeInput').value = defaultLocalStartDateTime();
+      }
+      renderYouTubeQueueList();
+      goToStep(7);
+    });
+    document.getElementById('ytExcludeMovieNamesSwitch')?.addEventListener('change', () => {
+      const guardOn = isMovieGuardEnabled();
+      const folderName = getYouTubeFolderName();
+      const base = (folderName || 'ShortsSeries').replace(/[_-]+/g, ' ').trim();
+      const seriesEl = document.getElementById('ytSeriesTitleInput');
+      if (guardOn && seriesEl) {
+        const cur = seriesEl.value.trim().toLowerCase();
+        if (cur === base.toLowerCase() || cur === folderName.toLowerCase()) {
+          seriesEl.value = '';
+        }
+        ytPublishItems = ytPublishItems.map(it =>
+          sanitizeWebItemMetadata(it, folderName, resolveItemIsShort(it))
+        );
+      }
+      renderYouTubeQueueList();
+      saveYouTubeQueueCheckpoint();
+    });
+    document.getElementById('ytRefreshFoldersBtn').addEventListener('click', refreshWebOutputFolders);
+    document.getElementById('ytFolderSelect').addEventListener('change', (e) => {
+      const val = e.target?.value || '';
+      if (val) loadWebOutputFolderIntoQueue(val);
+    });
+    document.getElementById('ytLoadFolderBtn').addEventListener('click', () => {
+      const sel = document.getElementById('ytFolderSelect');
+      if (sel && sel.value) loadWebOutputFolderIntoQueue(sel.value);
+    });
+    async function uploadPickedVideosToQueue(rawFiles, btn, resetLabel, defaultFolderName) {
+      const videoExts = ['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'];
+      const files = Array.from(rawFiles || [])
+        .filter(f => {
+          const name = (f.name || '').toLowerCase();
+          if (!name || name.startsWith('.')) return false;
+          const isVidMime = (f.type || '').startsWith('video/');
+          const isVidExt = videoExts.some(ext => name.endsWith(ext));
+          return (isVidMime || isVidExt) && f.size >= 512;
+        })
+        .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
+      if (files.length === 0) {
+        log('No valid video files found in the selected source.', 'warn');
+        return;
+      }
+      const rel0 = files[0].webkitRelativePath || '';
+      const derivedFolder = rel0.includes('/') ? rel0.split('/')[0] : '';
+      let targetFolder = (derivedFolder || defaultFolderName || `Local_Videos_${Math.floor(Date.now() / 1000)}`).trim();
+      btn.disabled = true;
+      let uploadedCount = 0;
+      try {
+        for (let i = 0; i < files.length; i++) {
+          btn.textContent = `⏳ Loading ${i + 1}/${files.length}...`;
+          const fd = new FormData();
+          fd.append('file', files[i]);
+          fd.append('dest', 'outputs');
+          fd.append('folder_name', targetFolder);
+          const upRes = await fetch('/api/upload', { method: 'POST', body: fd });
+          const upJson = await upRes.json().catch(() => ({}));
+          if (!upRes.ok || !upJson.success) {
+            throw new Error(upJson.error || `Failed to load ${files[i].name} (HTTP ${upRes.status})`);
+          }
+          if (!upJson.metadata?.folder_name) {
+            throw new Error('Server running an older build (missing outputs folder upload support). Restart ./run_web_tester.sh.');
+          }
+          targetFolder = upJson.metadata.folder_name;
+          uploadedCount++;
+        }
+        await refreshWebOutputFolders();
+        await loadWebOutputFolderIntoQueue(targetFolder);
+        log(`Loaded ${uploadedCount}/${files.length} video(s) into "${targetFolder}".`, 'success');
+      } catch (err) {
+        const noteEl = document.getElementById('ytLoadedFolderNote');
+        if (noteEl) {
+          noteEl.style.display = 'block';
+          noteEl.style.color = '#FCA5A5';
+          noteEl.textContent = `❌ ${err.message}`;
+        }
+        log(`Local video load failed (${uploadedCount}/${files.length} loaded): ${err.message}`, 'error');
+        if (uploadedCount > 0) {
+          await refreshWebOutputFolders();
+          await loadWebOutputFolderIntoQueue(targetFolder);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = resetLabel;
+      }
+    }
+    document.getElementById('ytPickLocalFolderBtn').addEventListener('click', () => {
+      document.getElementById('ytLocalFolderInput').click();
+    });
+    document.getElementById('ytLocalFolderInput').addEventListener('change', async (e) => {
+      const btn = document.getElementById('ytPickLocalFolderBtn');
+      try {
+        await uploadPickedVideosToQueue(
+          e.target.files,
+          btn,
+          '📁 Pick Local Folder',
+          `Local_Folder_${Math.floor(Date.now() / 1000)}`
+        );
+      } finally {
+        e.target.value = '';
+      }
+    });
+    document.getElementById('ytPickLocalVideosBtn').addEventListener('click', () => {
+      document.getElementById('ytLocalVideosInput').click();
+    });
+    document.getElementById('ytLocalVideosInput').addEventListener('change', async (e) => {
+      const btn = document.getElementById('ytPickLocalVideosBtn');
+      try {
+        await uploadPickedVideosToQueue(
+          e.target.files,
+          btn,
+          '🎬 Pick Local Video(s)',
+          `Local_Videos_${Math.floor(Date.now() / 1000)}`
+        );
+      } finally {
+        e.target.value = '';
+      }
+    });
     document.getElementById('ytSaveKeysBtn').addEventListener('click', async () => {
       const payload = {};
       const cid = document.getElementById('ytClientIdInput').value.trim();
@@ -5429,6 +6552,24 @@
     document.getElementById('ytAiProviderSelect').addEventListener('change', (e) => {
       applyAiProviderUi(e.target.value || 'gemini', true);
     });
+    document.getElementById('ytAddGeminiKeyBtn').addEventListener('click', async () => {
+      const inp = document.getElementById('ytGeminiKeyInput');
+      const raw = (inp?.value || '').trim();
+      if (!raw) return;
+      await fetch('/api/youtube/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ai_provider: 'gemini', add_gemini_keys: raw }),
+      });
+      if (inp) inp.value = '';
+      await refreshYouTubeStatus();
+      log('Added Gemini API key(s) to failover pool.', 'success');
+    });
+    document.getElementById('ytResetGeminiKeysBtn').addEventListener('click', async () => {
+      await fetch('/api/ai/reset_keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await refreshYouTubeStatus();
+      log('Reset all Gemini API key states to Ready.', 'info');
+    });
     document.getElementById('ytSaveAiBtn').addEventListener('click', async () => {
       const provider = document.getElementById('ytAiProviderSelect').value || 'gemini';
       const keyVal = document.getElementById('ytGeminiKeyInput').value.trim();
@@ -5439,14 +6580,20 @@
         ai_account_label: document.getElementById('ytAiAccountLabelInput').value.trim(),
       };
       if (keyVal) {
+        if (provider === 'gemini') {
+          payload.add_gemini_keys = keyVal;
+          payload.gemini_api_key = keyVal;
+        }
         payload.ai_api_key = keyVal;
-        if (provider === 'gemini') payload.gemini_api_key = keyVal;
       }
       await fetch('/api/youtube/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
+      if (provider === 'gemini' && keyVal) {
+        document.getElementById('ytGeminiKeyInput').value = '';
+      }
       await refreshYouTubeStatus();
       log(`Saved AI settings (${provider}). Independent from YouTube channel account.`, 'success');
     });
@@ -5552,23 +6699,37 @@
     });
     document.getElementById('ytRecalcScheduleBtn').addEventListener('click', recalcYouTubeScheduleSlots);
     syncLocalTzBadge();
-    document.getElementById('ytGenerateAllBtn').addEventListener('click', runGenerateAllAiMetadata);
-    document.getElementById('ytStartPublishBtn').addEventListener('click', () => runYouTubePublishQueue(0));
+    document.getElementById('ytGenerateAllBtn').addEventListener('click', () => runGenerateAllAiMetadata(false));
+    document.getElementById('ytRegenAllForceBtn')?.addEventListener('click', () => runGenerateAllAiMetadata(true));
+    document.getElementById('ytStartPublishBtn').addEventListener('click', () => {
+      if (!ytUploadInFlight) runYouTubePublishQueue(0);
+    });
+    document.getElementById('ytPausePublishBtn')?.addEventListener('click', requestPauseYouTubeUpload);
+    document.getElementById('ytResumePublishBtn')?.addEventListener('click', () => {
+      if (!ytUploadInFlight) runYouTubePublishQueue(ytPausedListIndex || 0);
+    });
+    document.getElementById('ytResumeQueueBottomBtn')?.addEventListener('click', () => {
+      if (!ytUploadInFlight) runYouTubePublishQueue(ytPausedListIndex || 0);
+    });
     document.getElementById('ytSelectPendingBtn').addEventListener('click', () => {
       ytPublishItems.forEach(it => { it.selected = (it.status !== 'published'); });
       renderYouTubeQueueList();
     });
     document.getElementById('ytRecoveryRetryBtn').addEventListener('click', () => {
       document.getElementById('ytRecoveryModal').style.display = 'none';
-      if (ytFailedItemIdx !== null) runYouTubePublishQueue(ytFailedItemIdx);
+      if (!ytUploadInFlight && ytFailedItemIdx !== null) runYouTubePublishQueue(ytFailedItemIdx);
     });
     document.getElementById('ytRecoverySkipBtn').addEventListener('click', () => {
       document.getElementById('ytRecoveryModal').style.display = 'none';
-      if (ytFailedItemIdx !== null) {
+      if (!ytUploadInFlight && ytFailedItemIdx !== null) {
         ytPublishItems[ytFailedItemIdx].selected = false;
         ytPublishItems[ytFailedItemIdx].status = 'pending';
         renderYouTubeQueueList();
-        runYouTubePublishQueue(ytFailedItemIdx + 1);
+        if (ytFailedItemIdx + 1 < ytPublishItems.length) {
+          runYouTubePublishQueue(ytFailedItemIdx + 1);
+        } else {
+          log(`Skipped Part ${ytPublishItems[ytFailedItemIdx].partIndex} — end of queue reached.`, 'info');
+        }
       }
     });
     document.getElementById('ytRecoveryPauseBtn').addEventListener('click', () => {

@@ -24,9 +24,11 @@ class PresetChips extends StatelessWidget {
       children: [
         ...AppConstants.clipDurationPresets.map((preset) {
           final isSelected = !isCustom && selectedDurationSeconds == preset;
-          final label = preset >= 60 && preset % 60 == 0
-              ? '${preset ~/ 60} min'
-              : '${preset}s';
+          final label = preset == AppConstants.maxClipDurationSeconds
+              ? '3 min (179s safe)'
+              : (preset >= 60 && preset % 60 == 0
+                  ? '${preset ~/ 60} min'
+                  : '${preset}s');
 
           return ChoiceChip(
             label: Text(label),
